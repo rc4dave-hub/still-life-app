@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #12140f;
+  --color-surface: #1c2118;
+  --color-surface-2: #262b20;
+  --color-fg: #e7e4d8;
+  --color-muted: #9a957f;
+  --color-amber: #e2a23a;
+  --color-amber-ink: #2a1c08;
+  --color-teal: #3fbf9a;
+  --color-teal-ink: #06241c;
+  --color-clay: #d4533a;
+  --color-line: #34382c;
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --radius-xl: 1.25rem;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    background: var(--color-bg);
+    color: var(--color-fg);
+  }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+
+  input,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer components {
+  .floor-grid {
+    background-color: var(--color-bg);
+    background-image:
+      linear-gradient(to right, color-mix(in oklab, var(--color-amber) 14%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in oklab, var(--color-amber) 14%, transparent) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .torch {
+    background: radial-gradient(
+      closest-side,
+      color-mix(in oklab, var(--color-amber) 34%, transparent),
+      transparent 72%
+    );
+  }
+
+  .stick {
+    width: 8.5rem;
+    height: 8.5rem;
+  }
+
+  @media (max-height: 520px) {
+    .stick {
+      width: 6.25rem;
+      height: 6.25rem;
+    }
+  }
+
+  .radar-sweep {
+    background: conic-gradient(
+      from 0deg,
+      transparent 0deg,
+      color-mix(in oklab, var(--color-amber) 55%, transparent) 42deg,
+      transparent 68deg
+    );
+    animation: sweep 2.6s linear infinite;
+  }
+
+  @keyframes sweep {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .radar-sweep {
+      animation: none;
+    }
+  }
+}

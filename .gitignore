@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+.output/
+.vite/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Android signing keys and signing credentials
+*.keystore
+*.jks
+keystore.properties
+
+# Logs and OS files
+*.log
+.DS_Store
+
+# Bundled web builds (generated from source; copy into the Android/desktop wrappers when packaging)
+android/app/src/main/assets/www/
+desktop/www/

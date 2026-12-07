@@ -1,0 +1,36 @@
+{
+  "name": "still-life",
+  "productName": "Still Life",
+  "version": "1.9.0",
+  "private": true,
+  "description": "Still Life, a local prop hunt",
+  "author": "Still Life",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "life.still.app",
+    "productName": "Still Life",
+    "executableName": "StillLife",
+    "asar": false,
+    "files": ["main.cjs", "server.mjs", "package.json"],
+    "extraResources": [{ "from": "www", "to": "www", "filter": ["**/*"] }],
+    "directories": { "output": "dist" },
+    "linux": {
+      "target": [{ "target": "AppImage", "arch": ["x64"] }],
+      "category": "Game",
+      "artifactName": "Still-Life-1.9.AppImage",
+      "synopsis": "A local prop hunt"
+    },
+    "win": {
+      "target": [{ "target": "portable", "arch": ["x64"] }],
+      "artifactName": "Still-Life-1.9.exe",
+      "signAndEditExecutable": false
+    }
+  }
+}

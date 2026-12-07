@@ -1,0 +1,67 @@
+plugins {
+    id "com.android.application"
+}
+
+// Release signing is read from environment variables, falling back to a
+// gitignored android/keystore.properties file. Nothing secret is committed.
+//   env:  STILL_LIFE_STORE_FILE, STILL_LIFE_STORE_PASSWORD,
+//         STILL_LIFE_KEY_ALIAS, STILL_LIFE_KEY_PASSWORD
+//   file: android/keystore.properties with keys
+//         storeFile, storePassword, keyAlias, keyPassword
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def signingValue = { String envName, String propName ->
+    def fromEnv = System.getenv(envName)
+    (fromEnv != null && !fromEnv.trim().isEmpty()) ? fromEnv : keystoreProperties.getProperty(propName)
+}
+def releaseStoreFile = signingValue("STILL_LIFE_STORE_FILE", "storeFile")
+def releaseStorePassword = signingValue("STILL_LIFE_STORE_PASSWORD", "storePassword")
+def releaseKeyAlias = signingValue("STILL_LIFE_KEY_ALIAS", "keyAlias")
+def releaseKeyPassword = signingValue("STILL_LIFE_KEY_PASSWORD", "keyPassword")
+def hasReleaseSigning = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it }
+
+android {
+    namespace "life.still.app"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "life.still.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 10
+        versionName "1.9"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}

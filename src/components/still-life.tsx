@@ -1,0 +1,267 @@
+import { useEffect, useState } from "react";
+import { Flashlight, Radio, Users } from "lucide-react";
+import { unlockAudio } from "@/game/audio";
+import { cleanName, makeCode, type LobbyListing, type Settings } from "@/game/types";
+import { prefersTouch } from "@/game/platform";
+import { Session } from "./session";
+
+type Screen =
+  | { id: "home" }
+  | { id: "join" }
+  | { id: "session"; role: "host" | "client"; code: string; settings: Settings; relay?: string };
+
+const DEFAULT_SETTINGS: Settings = { hunters: 1, props: 4, scoreLimit: 1200, fill: false, area: "warehouse" };
+
+export function StillLife() {
+  const [screen, setScreen] = useState<Screen>({ id: "home" });
+  const [name, setName] = useState("Player");
+  const [rules, setRules] = useState(false);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("still-life-name");
+    if (saved) setName(cleanName(saved));
+    const q = new URLSearchParams(window.location.search);
+    const join = q.get("join");
+    if (!join || !/^[a-z0-9]{4}$/.test(join)) return;
+    const named = q.get("name");
+    if (named) {
+      const cleaned = cleanName(named);
+      setName(cleaned);
+      window.localStorage.setItem("still-life-name", cleaned);
+    }
+    setScreen({ id: "session", role: "client", code: join, settings: DEFAULT_SETTINGS });
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
+  useEffect(() => {
+    const unlock = () => unlockAudio();
+    window.addEventListener("pointerdown", unlock);
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, []);
+
+  function remember(next: string) {
+    const cleaned = cleanName(next);
+    setName(next);
+    window.localStorage.setItem("still-life-name", cleaned);
+    return cleaned;
+  }
+
+  if (screen.id === "session") {
+    return (
+      <Session
+        key={`${screen.role}-${screen.code}-${cleanName(name)}`}
+        role={screen.role}
+        code={screen.code}
+        name={cleanName(name)}
+        initialSettings={screen.settings}
+        signalRelay={screen.relay}
+        onLeave={() => setScreen({ id: "home" })}
+      />
+    );
+  }
+
+  return (
+    <main className="floor-grid relative min-h-dvh overflow-y-auto text-fg">
+      <div className="torch pointer-events-none absolute inset-x-0 top-0 h-80" />
+      <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 py-8">
+        {screen.id === "home" && (
+          <div className="flex flex-1 flex-col">
+            <p className="text-xs font-medium tracking-widest text-amber uppercase">Local match · up to 10</p>
+            <h1 className="font-display mt-4 text-7xl leading-none">
+              Still
+              <br />
+              Life
+            </h1>
+            <p className="mt-4 max-w-xs text-base leading-relaxed text-muted">
+              A prop hunt for the phones and computers already on your Wi-Fi. Tap Host and this device starts broadcasting.
+            </p>
+            <div className="mt-auto grid gap-3 pt-10">
+              <button
+                type="button"
+                onClick={() => {
+                  remember(name);
+                  setScreen({ id: "session", role: "host", code: makeCode(), settings: DEFAULT_SETTINGS });
+                }}
+                className="flex h-16 items-center justify-between rounded-2xl bg-amber px-5 text-lg font-semibold text-amber-ink"
+              >
+                Host
+                <Radio className="size-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen({ id: "join" })}
+                className="flex h-16 items-center justify-between rounded-2xl border border-line bg-surface px-5 text-lg font-semibold"
+              >
+                Join
+                <Users className="size-5" />
+              </button>
+              <button type="button" onClick={() => setRules(true)} className="h-12 text-sm text-muted">
+                How a round works
+              </button>
+            </div>
+          </div>
+        )}
+
+        {screen.id === "join" && (
+          <JoinScreen
+            name={name}
+            onName={remember}
+            onBack={() => setScreen({ id: "home" })}
+            onJoin={(game) => {
+              const cleaned = remember(name);
+              if (game.origin && game.origin !== window.location.origin) {
+                if (prefersTouch()) {
+                  const url = new URL("/", game.origin);
+                  url.searchParams.set("join", game.code);
+                  url.searchParams.set("name", cleaned);
+                  window.location.assign(url.toString());
+                  return;
+                }
+                setScreen({ id: "session", role: "client", code: game.code, settings: DEFAULT_SETTINGS, relay: game.origin });
+                return;
+              }
+              setScreen({ id: "session", role: "client", code: game.code, settings: DEFAULT_SETTINGS });
+            }}
+          />
+        )}
+      </div>
+
+      {rules && (
+        <div className="absolute inset-0 z-20 flex items-end bg-bg/75 px-4 pb-6">
+          <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-5">
+            <div className="mb-3 flex items-center gap-2 text-amber">
+              <Flashlight className="size-5" />
+              <span className="text-xs tracking-widest uppercase">Rules</span>
+            </div>
+            <ul className="grid gap-3 text-sm leading-relaxed text-muted">
+              <li>Hunters sweep a flashlight. On a phone the right stick turns it and the left stick walks. On a computer the mouse aims it and WASD or the arrow keys walk. The beam takes a second and a half to spin all the way around. You only see a prop when that light is on them. Props hear your footsteps, louder when you are close. If the host marked you with a handicap, your own screen shows a red light in the corner while you are the hunter. It blinks slowly with no prop nearby and faster as you get closer to one.</li>
+              <li>Touch a prop to catch them, unless they are a still disguise. A moving prop is caught on contact. Still disguises are solid — you can’t walk through them. Catch still sends two red circles spinning around you for 2 seconds. Their outer edge is the grab range. If a circle touches a prop, disguised or not, that prop is caught. Then it waits 20 seconds. On a phone that is the Catch still button. On a computer it is a left click. Props become furniture with the button, or a left click, and can rotate while they walk. The piece turns to the new angle over half a second. On a phone that is the Rotate button. On a computer it is a right click.</li>
+              <li>Props stand next to furniture and become it, then rotate it so it sits like the rest of the room. You only score while you are disguised. Walking around as yourself earns nothing. That object multiplies your score against the other furniture here. The smallest piece stays at ×1. The largest, held the whole round, is worth 700. Bigger disguises also slow your walk, down to 35% under a hunter’s pace. Out of disguise you are a tenth faster than the hunter. The floor is smaller with a short roster and opens up as more players join. Rounds last 4 minutes, or until every prop is caught.</li>
+              <li>Then everyone votes for the next hunter. Whoever held the light last round is greyed out and can’t be picked. The match ends when someone hits the host’s score.</li>
+            </ul>
+            <button type="button" onClick={() => setRules(false)} className="mt-5 h-12 w-full rounded-full bg-amber font-semibold text-amber-ink">
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function JoinScreen({
+  name,
+  onName,
+  onBack,
+  onJoin,
+}: {
+  name: string;
+  onName: (n: string) => string;
+  onBack: () => void;
+  onJoin: (game: LobbyListing) => void;
+}) {
+  const [games, setGames] = useState<LobbyListing[] | null>(null);
+  const [error, setError] = useState(false);
+  const [pending, setPending] = useState<LobbyListing | null>(null);
+
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      try {
+        const res = await fetch("/api/lobby");
+        if (!res.ok) throw new Error("scan failed");
+        const body = (await res.json()) as { games?: LobbyListing[] };
+        if (!stop) {
+          setGames(body.games ?? []);
+          setError(false);
+        }
+      } catch {
+        if (!stop) setError(true);
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 1500);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  return (
+    <div className="flex flex-1 flex-col gap-5">
+      <button type="button" onClick={onBack} className="self-start text-sm text-muted">
+        Back
+      </button>
+      <div>
+        <p className="text-xs tracking-widest text-amber uppercase">Join</p>
+        <h1 className="font-display text-5xl leading-none">Scanning</h1>
+        <p className="font-display mt-4 text-4xl leading-tight">
+          Please turn up your volume to make the game more fun
+        </p>
+        <p className="mt-3 text-sm leading-relaxed text-muted">
+          Looking for a host that’s broadcasting. Phones and computers on the same Wi-Fi can find each other. Tap a game to join.
+        </p>
+      </div>
+      <div className="flex items-center gap-4">
+        <div className="relative size-16 overflow-hidden rounded-full border border-line bg-surface">
+          <div className="radar-sweep absolute inset-0" />
+          <div className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber" />
+        </div>
+        <div className="text-sm text-muted">
+          {error ? "The scan hiccuped. It will try again." : games === null ? "Listening…" : games.length === 0 ? "No games on the air yet." : `${games.length} game${games.length === 1 ? "" : "s"} found`}
+        </div>
+      </div>
+      <ul className="grid gap-2">
+        {(games ?? []).map((game) => (
+          <li key={`${game.origin ?? "here"}-${game.code}`}>
+            <button
+              type="button"
+              onClick={() => setPending(game)}
+              className="flex w-full items-center justify-between rounded-2xl border border-line bg-surface px-4 py-3 text-left"
+            >
+              <span>
+                <span className="block font-medium">{game.hostName}</span>
+                <span className="block text-sm text-muted">
+                  {game.area === "home" ? "Home" : game.area === "office" ? "Office" : game.area === "industrial" ? "Industrial" : "Warehouse"} · {game.hunters} hunter{game.hunters === 1 ? "" : "s"} · {game.props} props · to {game.scoreLimit}
+                </span>
+              </span>
+              <span className="text-sm text-amber tabular-nums">
+                {game.players}/{game.maxPlayers}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {pending && (
+        <div className="absolute inset-0 z-10 flex items-end bg-bg/75 px-4 pb-6">
+          <form
+            className="w-full rounded-3xl border border-line bg-surface p-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onName(name);
+              onJoin(pending);
+            }}
+          >
+            <p className="text-xs tracking-widest text-muted uppercase">Join {pending.hostName}</p>
+            <h2 className="font-display text-4xl">Your name</h2>
+            <input
+              value={name}
+              maxLength={16}
+              onChange={(e) => onName(e.target.value)}
+              className="mt-4 h-12 w-full rounded-xl border border-line bg-bg px-4"
+            />
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <button type="button" onClick={() => setPending(null)} className="h-12 rounded-full border border-line">
+                Cancel
+              </button>
+              <button type="submit" className="h-12 rounded-full bg-amber font-semibold text-amber-ink">
+                Enter
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
