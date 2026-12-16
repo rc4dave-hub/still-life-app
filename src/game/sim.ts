@@ -55,6 +55,8 @@ export interface Actor {
   vx: number;
   vy: number;
   aim: number;
+  /** Radians per second the beam turned on the last step. Rendering only. */
+  aimW: number;
   role: Role;
   alive: boolean;
   kind: ObjKind | null;
@@ -220,6 +222,7 @@ function placeActors(map: MapData, roster: RosterEntry[], rng: () => number): Ac
       vx: 0,
       vy: 0,
       aim: -Math.PI / 2,
+      aimW: 0,
       role: r.role,
       alive: true,
       kind: null,
@@ -562,11 +565,13 @@ function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
   actor.vx = (actor.x - beforeX) / dt;
   actor.vy = (actor.y - beforeY) / dt;
   const am = Math.hypot(stick.ax, stick.ay);
+  const prevAim = actor.aim;
   if (actor.role === "hunter") {
     if (am > 0.2) actor.aim = slewAngle(actor.aim, Math.atan2(stick.ay, stick.ax), dt);
   } else if (mag > 0.2) {
     actor.aim = Math.atan2(my, mx);
   }
+  actor.aimW = wrapAngle(actor.aim - prevAim) / Math.max(dt, 1e-4);
   // Turning is independent of walking. Each quarter-turn takes ROTATE_SECONDS
   // and extra presses queue instead of being dropped.
   if (stick.rotate && actor.kind) actor.turn += Math.PI / 2;

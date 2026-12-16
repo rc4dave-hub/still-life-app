@@ -617,7 +617,7 @@ export function Session({
     let sendAcc = 0;
     let hudAcc = 0;
     let mounted = true;
-    let lastPresent = 0;
+    let pacePhase = 0;
 
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -848,13 +848,20 @@ export function Session({
           canvas.height = Math.max(1, Math.floor(s.viewH * dprNow));
         }
       }
-      const interval = frameIntervalMs();
-      const stamp = performance.now();
-      const present = interval === 0 || stamp - lastPresent >= interval;
+      // A 15 ms wall-clock lock does not divide a 120 Hz vsync, so paints land
+      // on uneven 8/16/24 ms gaps. Count vsyncs instead, and never skip a
+      // callback that is already late.
+      const gapMs = dt * 1000;
+      let present = true;
+      if (frameIntervalMs() > 0 && gapMs > 0 && gapMs < 12) {
+        pacePhase ^= 1;
+        present = pacePhase === 0;
+      } else {
+        pacePhase = 0;
+      }
       if (map && canvas && s.phase !== "lobby" && present) {
-        lastPresent = stamp;
         const ctx = canvas.getContext("2d");
-        const actors = visualActors(s);
+        const actors = visualActors(s, s.role === "host" ? acc : 0);
         if (ctx && actors.length) {
           const self = actors.find((a) => a.self);
           const focus = self && self.alive ? self : (actors.find((a) => a.role === "hunter" && a.alive) ?? self);
@@ -1506,14 +1513,15 @@ export function Session({
   );
 }
 
-function visualActors(s: LoopState): RenderActor[] {
+function visualActors(s: LoopState, lead: number): RenderActor[] {
+  const t = Math.max(0, Math.min(lead, 1 / 30));
   if (s.role === "host" && s.sim) {
     return s.sim.actors.map((a) => ({
       id: a.id,
       name: a.name,
-      x: a.x,
-      y: a.y,
-      aim: a.aim,
+      x: a.x + a.vx * t,
+      y: a.y + a.vy * t,
+      aim: wrapAngle(a.aim + a.aimW * t),
       role: a.role,
       alive: a.alive,
       kind: a.kind,
