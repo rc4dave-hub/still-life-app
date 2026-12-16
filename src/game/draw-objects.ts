@@ -1287,6 +1287,16 @@ function spriteScale(): number {
   return visualTier() === "low" ? 2 : 3;
 }
 
+function turnKey(kind: ObjKind, w: number, h: number, q: number): string {
+  return `${kind}|${Math.round(w * 10)}|${Math.round(h * 10)}|${spriteScale()}|q${q}`;
+}
+
+/** Raster a prop and its quarter-turns so a disguise spin does not hitch mid-round. */
+export function warmTurns(kind: ObjKind, w: number, h: number) {
+  const base = raster(kind, w, h);
+  for (let q = 1; q < 4; q += 1) turned(base, q, turnKey(kind, w, h, q));
+}
+
 function raster(kind: ObjKind, w: number, h: number): HTMLCanvasElement {
   const scale = spriteScale();
   const key = `${kind}|${Math.round(w * 10)}|${Math.round(h * 10)}|${scale}`;
@@ -1349,28 +1359,32 @@ export function drawObject(
     return;
   }
   const q = ((nearest % 4) + 4) % 4;
-  const sprite =
-    q === 0
-      ? base
-      : turned(
-          base,
-          q,
-          `${kind}|${Math.round(w * 10)}|${Math.round(h * 10)}|${spriteScale()}|q${q}`,
-        );
+  const sprite = q === 0 ? base : turned(base, q, turnKey(kind, w, h, q));
   const swap = q % 2 === 1;
   const swidth = swap ? dh : dw;
   const sheight = swap ? dw : dh;
   ctx.drawImage(sprite, x - swidth / 2, y - sheight / 2, swidth, sheight);
 }
 
-export function drawPerson(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  aim: number,
-  role: "hunter" | "prop",
-  self: boolean,
-) {
+const people = new Map<string, HTMLCanvasElement>();
+
+function personSprite(role: "hunter" | "prop"): HTMLCanvasElement {
+  const hit = people.get(role);
+  if (hit) return hit;
+  const scale = 2;
+  const w = 40;
+  const h = 44;
+  const canvas = document.createElement("canvas");
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    people.set(role, canvas);
+    return canvas;
+  }
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  const x = 20;
+  const y = 16;
   ctx.save();
   ctx.translate(x, y + 12);
   ctx.scale(11, 5);
@@ -1393,6 +1407,24 @@ export function drawPerson(
   ctx.strokeStyle = "rgba(0,0,0,0.4)";
   ctx.lineWidth = 1.5;
   ctx.stroke();
+  people.set(role, canvas);
+  return canvas;
+}
+
+export function warmPeople() {
+  personSprite("hunter");
+  personSprite("prop");
+}
+
+export function drawPerson(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  aim: number,
+  role: "hunter" | "prop",
+  self: boolean,
+) {
+  ctx.drawImage(personSprite(role), x - 20, y - 16, 40, 44);
   ctx.fillStyle = "#f3efe4";
   ctx.beginPath();
   ctx.arc(x + Math.cos(aim) * 4, y + Math.sin(aim) * 4, 5, 0, Math.PI * 2);

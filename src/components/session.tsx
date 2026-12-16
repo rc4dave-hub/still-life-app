@@ -8,12 +8,13 @@ import {
   burst,
   floatText,
   makeFx,
+  prepareMap,
   renderFrame,
   updateFx,
   type Fx,
   type RenderActor,
 } from "@/game/render";
-import { visualDpr } from "@/game/materials";
+import { frameIntervalMs, noteFrameGap, visualDpr } from "@/game/materials";
 import { prefersTouch } from "@/game/platform";
 import { applyStandIns, createMatch, planRoster, step, toSnap, type Actor, type Sim } from "@/game/sim";
 import {
@@ -493,6 +494,7 @@ export function Session({
             loop.map.rows !== rows
           ) {
             loop.map = generateMap(msg.snap.seed, msg.snap.area, cols, rows);
+            prepareMap(loop.map);
           }
           if (role === "client" && loop.phase !== msg.snap.phase) {
             loop.phase = msg.snap.phase;
@@ -615,6 +617,7 @@ export function Session({
     let sendAcc = 0;
     let hudAcc = 0;
     let mounted = true;
+    let lastPresent = 0;
 
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -837,7 +840,19 @@ export function Session({
       handicapBlink(s, dt);
       const map = s.sim?.map ?? s.map;
       const canvas = canvasRef.current;
-      if (map && canvas && s.phase !== "lobby") {
+      if (noteFrameGap(dt * 1000) && canvas) {
+        const dprNow = visualDpr(window.devicePixelRatio || 1);
+        if (dprNow !== s.dpr) {
+          s.dpr = dprNow;
+          canvas.width = Math.max(1, Math.floor(s.viewW * dprNow));
+          canvas.height = Math.max(1, Math.floor(s.viewH * dprNow));
+        }
+      }
+      const interval = frameIntervalMs();
+      const stamp = performance.now();
+      const present = interval === 0 || stamp - lastPresent >= interval;
+      if (map && canvas && s.phase !== "lobby" && present) {
+        lastPresent = stamp;
         const ctx = canvas.getContext("2d");
         const actors = visualActors(s);
         if (ctx && actors.length) {
@@ -955,6 +970,7 @@ export function Session({
     const sim = createMatch(plan.roster, seed, loop.settings);
     loop.sim = sim;
     loop.map = sim.map;
+    prepareMap(sim.map);
     loop.memory.clear();
     loop.seenRound = 0;
     loop.winPlayed = false;
