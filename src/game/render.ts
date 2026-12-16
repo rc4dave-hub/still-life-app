@@ -1,6 +1,20 @@
 import { drawObject, drawPerson } from "./draw-objects";
+import { paintMap, smoothingQuality } from "./materials";
 import { ZONE_LABEL } from "./map";
-import { TILE, type MapData, type ObjKind, CONE_RANGE, CONE_FOV, AURA_RADIUS, PULSE_RADIUS, PULSE_COOLDOWN, PULSE_MARK, PULSE_MARK_R, pulseMarkOffset, type ZoneId, inCone } from "./types";
+import {
+  TILE,
+  type MapData,
+  type ObjKind,
+  CONE_RANGE,
+  CONE_FOV,
+  AURA_RADIUS,
+  PULSE_RADIUS,
+  PULSE_COOLDOWN,
+  PULSE_MARK,
+  PULSE_MARK_R,
+  pulseMarkOffset,
+  inCone,
+} from "./types";
 
 export interface RenderActor {
   id: string;
@@ -85,24 +99,22 @@ export function updateFx(fx: Fx, dt: number) {
   fx.floaters = fx.floaters.filter((f) => f.life > 0);
 }
 
-const FLOOR: Record<ZoneId, string> = {
-  hall: "#2a2c26",
-  warehouse: "#3a342c",
-  industrial: "#31363a",
-  office: "#2c3238",
-  home: "#3a302c",
-};
-
-let baked: { seed: number; area: string; cols: number; rows: number; canvas: HTMLCanvasElement } | null = null;
-
-function tileHash(c: number, r: number, seed: number): number {
-  let n = Math.imul(c, 374761393) ^ Math.imul(r, 668265263) ^ Math.imul(seed, 1440662683);
-  n = Math.imul(n ^ (n >>> 13), 1274126177);
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-}
+let baked: {
+  seed: number;
+  area: string;
+  cols: number;
+  rows: number;
+  canvas: HTMLCanvasElement;
+} | null = null;
 
 function bakeMap(map: MapData): HTMLCanvasElement {
-  if (baked && baked.seed === map.seed && baked.area === map.area && baked.cols === map.cols && baked.rows === map.rows) {
+  if (
+    baked &&
+    baked.seed === map.seed &&
+    baked.area === map.area &&
+    baked.cols === map.cols &&
+    baked.rows === map.rows
+  ) {
     return baked.canvas;
   }
   const worldW = map.cols * TILE;
@@ -112,27 +124,9 @@ function bakeMap(map: MapData): HTMLCanvasElement {
   canvas.height = worldH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return canvas;
-  const names: ZoneId[] = ["hall", "warehouse", "office", "home", "industrial"];
-  for (let r = 0; r < map.rows; r += 1) {
-    for (let c = 0; c < map.cols; c += 1) {
-      const i = r * map.cols + c;
-      if (map.blocked[i]) {
-        ctx.fillStyle = "#141612";
-        ctx.fillRect(c * TILE, r * TILE, TILE, TILE);
-        ctx.fillStyle = "#3c4336";
-        ctx.fillRect(c * TILE, r * TILE, TILE, 5);
-        continue;
-      }
-      const zone = names[map.zones[i]] ?? "hall";
-      ctx.fillStyle = FLOOR[zone];
-      ctx.fillRect(c * TILE, r * TILE, TILE, TILE);
-      const h = tileHash(c, r, map.seed);
-      ctx.fillStyle = h > 0.82 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.04)";
-      ctx.fillRect(c * TILE + 6, r * TILE + 6, TILE - 12, TILE - 12);
-    }
-  }
+  paintMap(ctx, map, TILE);
   ctx.font = "600 22px Outfit, sans-serif";
-  ctx.fillStyle = "rgba(231,228,216,0.16)";
+  ctx.fillStyle = "rgba(231,228,216,0.28)";
   ctx.textAlign = "left";
   const label = ZONE_LABEL[map.area].toUpperCase();
   ctx.fillText(label, 2 * TILE, 3 * TILE);
@@ -189,7 +183,13 @@ function followCamera(id: string, x: number, y: number, dt: number): { x: number
   return camFollow;
 }
 
-function drawCatchMarks(ctx: CanvasRenderingContext2D, x: number, y: number, pulse: number, scale: number) {
+function drawCatchMarks(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  pulse: number,
+  scale: number,
+) {
   if (pulse <= PULSE_COOLDOWN - PULSE_MARK) return;
   const elapsed = PULSE_COOLDOWN - pulse;
   const fadeIn = Math.min(1, elapsed / 0.12);
@@ -254,8 +254,12 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
   const focus = actors.find((a) => a.id === args.focusId) ?? actors[0];
   const worldW = map.cols * TILE;
   const worldH = map.rows * TILE;
-  let camX = focus ? focus.x + Math.cos(focus.aim) * (focus.role === "hunter" && focus.alive ? 78 : 24) : worldW / 2;
-  let camY = focus ? focus.y + Math.sin(focus.aim) * (focus.role === "hunter" && focus.alive ? 78 : 24) : worldH / 2;
+  let camX = focus
+    ? focus.x + Math.cos(focus.aim) * (focus.role === "hunter" && focus.alive ? 78 : 24)
+    : worldW / 2;
+  let camY = focus
+    ? focus.y + Math.sin(focus.aim) * (focus.role === "hunter" && focus.alive ? 78 : 24)
+    : worldH / 2;
   const halfW = viewW / (2 * scale);
   const halfH = viewH / (2 * scale);
   if (worldW > halfW * 2) camX = Math.max(halfW, Math.min(worldW - halfW, camX));
@@ -285,7 +289,7 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     dpr * (viewH / 2 - camY * scale),
   );
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = smoothingQuality();
   ctx.drawImage(bakeMap(map), 0, 0);
   const furniture = [...map.objects].sort((a, b) => a.y - b.y);
   for (const o of furniture) drawObject(ctx, o.kind, o.x, o.y, o.w, o.h, o.rot);
@@ -302,7 +306,9 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     ctx.restore();
   }
   const self = actors.find((a) => a.id === args.selfId);
-  const disguises = actors.filter((a) => a.alive && a.role === "prop" && a.kind).sort((a, b) => a.y - b.y);
+  const disguises = actors
+    .filter((a) => a.alive && a.role === "prop" && a.kind)
+    .sort((a, b) => a.y - b.y);
   for (const a of disguises) {
     if (!a.kind) continue;
     drawObject(ctx, a.kind, a.x, a.y, a.ow, a.oh, a.rot);
@@ -314,13 +320,22 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     ctx.arc(self.x, self.y, Math.max(self.ow, self.oh) * 0.45, 0, Math.PI * 2);
     ctx.stroke();
   }
-  const ordered = [...actors].filter((a) => a.alive && !a.kind && (!self || litBy(self, a))).sort((a, b) => a.y - b.y);
+  const ordered = [...actors]
+    .filter((a) => a.alive && !a.kind && (!self || litBy(self, a)))
+    .sort((a, b) => a.y - b.y);
   for (const a of ordered) drawPerson(ctx, a.x, a.y, a.aim, a.role, a.self);
   ctx.font = "600 16px Outfit, sans-serif";
   ctx.textAlign = "center";
   for (const a of ordered) {
     if (a.kind && a.role === "prop") continue;
-    if (self && self.role === "hunter" && self.alive && !a.self && !inCone(self.x, self.y, self.aim, a.x, a.y)) continue;
+    if (
+      self &&
+      self.role === "hunter" &&
+      self.alive &&
+      !a.self &&
+      !inCone(self.x, self.y, self.aim, a.x, a.y)
+    )
+      continue;
     ctx.fillStyle = "rgba(231,228,216,0.92)";
     ctx.fillText(a.name, a.x, a.y - (a.kind ? a.oh / 2 : 18) - 8);
   }
@@ -361,8 +376,8 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     ctx.closePath();
     ctx.clip();
     const g = ctx.createRadialGradient(s.x, s.y, 20, s.x, s.y, range);
-    g.addColorStop(0, "rgba(226,162,58,0.22)");
-    g.addColorStop(0.55, "rgba(226,162,58,0.05)");
+    g.addColorStop(0, "rgba(255,228,196,0.2)");
+    g.addColorStop(0.55, "rgba(226,176,110,0.05)");
     g.addColorStop(1, "rgba(0,0,0,0.55)");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, viewW, viewH);
@@ -372,8 +387,8 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     ctx.arc(s.x, s.y, aura, 0, Math.PI * 2);
     ctx.clip();
     const body = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, aura);
-    body.addColorStop(0, "rgba(226,162,58,0.32)");
-    body.addColorStop(1, "rgba(226,162,58,0)");
+    body.addColorStop(0, "rgba(255,220,180,0.32)");
+    body.addColorStop(1, "rgba(255,220,180,0)");
     ctx.fillStyle = body;
     ctx.fillRect(0, 0, viewW, viewH);
     ctx.restore();
@@ -393,8 +408,8 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
       const a0 = a.aim - CONE_FOV / 2;
       const a1 = a.aim + CONE_FOV / 2;
       const g = ctx.createRadialGradient(s.x, s.y, 10, s.x, s.y, range);
-      g.addColorStop(0, "rgba(226,162,58,0.28)");
-      g.addColorStop(1, "rgba(226,162,58,0)");
+      g.addColorStop(0, "rgba(255,214,160,0.28)");
+      g.addColorStop(1, "rgba(255,214,160,0)");
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
@@ -402,14 +417,21 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
       ctx.closePath();
       ctx.fill();
       const body = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, aura);
-      body.addColorStop(0, "rgba(226,162,58,0.4)");
-      body.addColorStop(1, "rgba(226,162,58,0)");
+      body.addColorStop(0, "rgba(255,214,160,0.4)");
+      body.addColorStop(1, "rgba(255,214,160,0)");
       ctx.fillStyle = body;
       ctx.beginPath();
       ctx.arc(s.x, s.y, aura, 0, Math.PI * 2);
       ctx.fill();
     }
-    const vg = ctx.createRadialGradient(viewW / 2, viewH / 2, viewH * 0.2, viewW / 2, viewH / 2, viewH * 0.72);
+    const vg = ctx.createRadialGradient(
+      viewW / 2,
+      viewH / 2,
+      viewH * 0.2,
+      viewW / 2,
+      viewH / 2,
+      viewH * 0.72,
+    );
     vg.addColorStop(0, "rgba(0,0,0,0)");
     vg.addColorStop(1, "rgba(0,0,0,0.35)");
     ctx.fillStyle = vg;
