@@ -3,10 +3,15 @@
  * Patterns are built once in memory. No third-party image files are shipped.
  */
 
+import { prefersTouch } from "./platform";
+
 export type VisualTier = "low" | "high";
 
 let tier: VisualTier | null = null;
 const patterns = new Map<string, CanvasPattern>();
+const gaps: number[] = [];
+let pace60 = false;
+let ease = 2;
 
 export function visualTier(): VisualTier {
   if (tier) return tier;
@@ -33,12 +38,52 @@ export function visualDpr(deviceDpr: number): number {
       : (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   let cap = 2;
   if (visualTier() === "low") cap = typeof mem === "number" && mem <= 2 ? 1 : 1.25;
+  else if (prefersTouch()) cap = ease;
   const dpr = deviceDpr > 0 ? deviceDpr : 1;
   return Math.min(cap, dpr);
 }
 
 export function smoothingQuality(): ImageSmoothingQuality {
   return visualTier() === "low" ? "low" : "high";
+}
+
+/**
+ * Phones present on a 60 Hz cadence when a 120 Hz panel is dropping frames.
+ * Returns the minimum milliseconds between paints, or 0 to paint every callback.
+ */
+export function frameIntervalMs(): number {
+  return pace60 ? 15 : 0;
+}
+
+/**
+ * Watch presentation gaps. A 120 Hz panel that cannot finish a frame shows a
+ * mix of short callbacks and skipped vsyncs; lock paints to 60 Hz so motion
+ * stays even. If 60 Hz still will not hold, step the resolution cap down once.
+ * Returns true when the canvas backing store should be resized.
+ */
+export function noteFrameGap(ms: number): boolean {
+  if (!prefersTouch() || visualTier() === "low") return false;
+  if (ms > 48) return false;
+  gaps.push(ms);
+  if (gaps.length > 72) gaps.shift();
+  if (gaps.length < 36) return false;
+  let under = 0;
+  let over = 0;
+  let sum = 0;
+  for (const g of gaps) {
+    sum += g;
+    if (g < 11) under += 1;
+    if (g > 18) over += 1;
+  }
+  const n = gaps.length;
+  const avg = sum / n;
+  if (under > n * 0.35 && over > n * 0.12) pace60 = true;
+  if (pace60 && avg > 22 && ease > 1.25) {
+    ease = ease <= 1.5 ? 1.25 : 1.5;
+    gaps.length = 0;
+    return true;
+  }
+  return false;
 }
 
 function hash2(x: number, y: number): number {

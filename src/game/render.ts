@@ -1,4 +1,4 @@
-import { drawObject, drawPerson } from "./draw-objects";
+import { drawObject, drawPerson, warmPeople, warmTurns } from "./draw-objects";
 import { paintMap, smoothingQuality } from "./materials";
 import { ZONE_LABEL } from "./map";
 import {
@@ -131,8 +131,32 @@ function bakeMap(map: MapData): HTMLCanvasElement {
   const label = ZONE_LABEL[map.area].toUpperCase();
   ctx.fillText(label, 2 * TILE, 3 * TILE);
   ctx.fillText(label, Math.max(2, map.cols - 8) * TILE, Math.max(3, map.rows - 3) * TILE);
+  const furniture = map.objects.slice().sort((a, b) => a.y - b.y);
+  const seen = new Set<string>();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = smoothingQuality();
+  for (const o of furniture) {
+    const id = `${o.kind}|${Math.round(o.w * 10)}|${Math.round(o.h * 10)}`;
+    if (!seen.has(id)) {
+      seen.add(id);
+      warmTurns(o.kind, o.w, o.h);
+    }
+    drawObject(ctx, o.kind, o.x, o.y, o.w, o.h, o.rot);
+  }
+  warmPeople();
   baked = { seed: map.seed, area: map.area, cols: map.cols, rows: map.rows, canvas };
   return canvas;
+}
+
+/** Build the floor picture and prop sprites before the first presented frame. */
+export function prepareMap(map: MapData) {
+  const canvas = bakeMap(map);
+  const scratch = document.createElement("canvas");
+  scratch.width = canvas.width;
+  scratch.height = canvas.height;
+  const ctx = scratch.getContext("2d");
+  if (!ctx) return;
+  ctx.drawImage(canvas, 0, 0);
 }
 
 export function viewScale(viewW: number): number {
@@ -162,7 +186,6 @@ export interface RenderArgs {
   dt: number;
 }
 
-let shade: HTMLCanvasElement | null = null;
 let camFollow: { id: string; x: number; y: number } | null = null;
 
 function followCamera(id: string, x: number, y: number, dt: number): { x: number; y: number } {
@@ -213,39 +236,30 @@ function drawCatchMarks(
   ctx.restore();
 }
 
-function punchDarkness(
+function maskLights(
   ctx: CanvasRenderingContext2D,
   viewW: number,
   viewH: number,
   lights: { x: number; y: number; range: number; a0: number; a1: number; aura: number }[],
 ) {
-  const w = Math.max(1, Math.ceil(viewW));
-  const h = Math.max(1, Math.ceil(viewH));
-  if (!shade || shade.width !== w || shade.height !== h) {
-    shade = document.createElement("canvas");
-    shade.width = w;
-    shade.height = h;
-  }
-  const m = shade.getContext("2d");
-  if (!m) return;
-  m.setTransform(1, 0, 0, 1, 0, 0);
-  m.clearRect(0, 0, w, h);
-  m.fillStyle = "#060705";
-  m.fillRect(0, 0, w, h);
-  m.globalCompositeOperation = "destination-out";
-  m.fillStyle = "#000";
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
   for (const light of lights) {
-    m.beginPath();
-    m.moveTo(light.x, light.y);
-    m.arc(light.x, light.y, light.range, light.a0, light.a1, false);
-    m.closePath();
-    m.fill();
-    m.beginPath();
-    m.arc(light.x, light.y, light.aura, 0, Math.PI * 2);
-    m.fill();
+    ctx.moveTo(light.x, light.y);
+    ctx.arc(light.x, light.y, light.range, light.a0, light.a1, false);
+    ctx.closePath();
+    ctx.moveTo(light.x + light.aura, light.y);
+    ctx.arc(light.x, light.y, light.aura, 0, Math.PI * 2);
   }
-  m.globalCompositeOperation = "source-over";
-  ctx.drawImage(shade, 0, 0);
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-over";
+  ctx.fillStyle = "#060705";
+  ctx.fillRect(0, 0, viewW, viewH);
+  ctx.restore();
 }
 
 export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
@@ -291,8 +305,6 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = smoothingQuality();
   ctx.drawImage(bakeMap(map), 0, 0);
-  const furniture = [...map.objects].sort((a, b) => a.y - b.y);
-  for (const o of furniture) drawObject(ctx, o.kind, o.x, o.y, o.w, o.h, o.rot);
   if (args.highlight) {
     const h = args.highlight;
     ctx.save();
@@ -368,7 +380,7 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     const aura = AURA_RADIUS * scale;
     const a0 = self.aim - CONE_FOV / 2;
     const a1 = self.aim + CONE_FOV / 2;
-    punchDarkness(ctx, viewW, viewH, [{ x: s.x, y: s.y, range, a0, a1, aura }]);
+    maskLights(ctx, viewW, viewH, [{ x: s.x, y: s.y, range, a0, a1, aura }]);
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(s.x, s.y);
