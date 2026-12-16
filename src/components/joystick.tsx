@@ -11,6 +11,7 @@ export function Joystick({
 }) {
   const baseRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
+  const pointer = useRef<number | null>(null);
 
   function place(clientX: number, clientY: number) {
     const base = baseRef.current;
@@ -50,21 +51,28 @@ export function Joystick({
         ref={baseRef}
         className="stick relative touch-none rounded-full border border-line bg-surface"
         onPointerDown={(e) => {
-          e.preventDefault();
+          if (pointer.current != null) return;
+          pointer.current = e.pointerId;
           e.currentTarget.setPointerCapture(e.pointerId);
           place(e.clientX, e.clientY);
         }}
         onPointerMove={(e) => {
-          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+          if (pointer.current !== e.pointerId) return;
           place(e.clientX, e.clientY);
         }}
         onPointerUp={(e) => {
+          if (pointer.current !== e.pointerId) return;
+          pointer.current = null;
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
           }
           release();
         }}
-        onPointerCancel={release}
+        onPointerCancel={(e) => {
+          if (pointer.current !== e.pointerId) return;
+          pointer.current = null;
+          release();
+        }}
         role="slider"
         aria-label={label}
         aria-valuemin={-1}

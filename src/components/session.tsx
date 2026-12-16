@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ArrowLeft, RotateCw, Volume2, VolumeX } from "lucide-react";
 import { useP2PRoom } from "@/lib/multiplayer";
 import { isMuted, playCatch, playDisguise, playFootstep, playRound, playTick, playWin, setMuted, unlockAudio } from "@/game/audio";
@@ -1172,14 +1172,13 @@ export function Session({
       )}
       {showLookTouch && (
         <>
-          <button
-            type="button"
-            onClick={doPulse}
+          <TouchButton
             disabled={(selfHud?.pulse ?? 0) > 0}
+            onPress={doPulse}
             className="absolute right-4 bottom-52 z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink disabled:opacity-40"
           >
             {(selfHud?.pulse ?? 0) > 0 ? `${Math.ceil(selfHud?.pulse ?? 0)}s` : "Catch still"}
-          </button>
+          </TouchButton>
           <div className="absolute right-4 bottom-6 z-10">
             <Joystick
               label="Look"
@@ -1196,24 +1195,22 @@ export function Session({
       {showActionTouch && hud && (
         <div className="absolute right-4 bottom-8 z-10 flex flex-col items-end gap-3">
           {selfHud?.kind && (
-            <button
-              type="button"
-              onClick={doRotate}
-              aria-label="Rotate disguise"
+            <TouchButton
+              onPress={doRotate}
+              ariaLabel="Rotate disguise"
               className="flex h-14 items-center gap-2 rounded-full border border-teal bg-surface px-4 text-sm font-semibold text-teal"
             >
               <RotateCw className="size-5" />
               Rotate
-            </button>
+            </TouchButton>
           )}
-          <button
-            type="button"
+          <TouchButton
             disabled={hud.action.mode === "none"}
-            onClick={doAction}
+            onPress={doAction}
             className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink disabled:opacity-40"
           >
             {hud.action.label}
-          </button>
+          </TouchButton>
         </div>
       )}
 
@@ -1486,6 +1483,50 @@ export function Session({
         </div>
       )}
     </div>
+  );
+}
+
+function TouchButton({
+  disabled,
+  onPress,
+  className,
+  ariaLabel,
+  children,
+}: {
+  disabled?: boolean;
+  onPress: () => void;
+  className: string;
+  ariaLabel?: string;
+  children: ReactNode;
+}) {
+  const pointer = useRef<number | null>(null);
+  function end(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (pointer.current !== e.pointerId) return;
+    pointer.current = null;
+    if (disabled) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const inside =
+      e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+    if (!inside) return;
+    onPress();
+  }
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={ariaLabel}
+      className={className}
+      onPointerDown={(e) => {
+        if (disabled || pointer.current != null) return;
+        pointer.current = e.pointerId;
+      }}
+      onPointerUp={end}
+      onPointerCancel={(e) => {
+        if (pointer.current === e.pointerId) pointer.current = null;
+      }}
+    >
+      {children}
+    </button>
   );
 }
 
