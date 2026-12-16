@@ -13,6 +13,7 @@ import {
   type Fx,
   type RenderActor,
 } from "@/game/render";
+import { visualDpr } from "@/game/materials";
 import { prefersTouch } from "@/game/platform";
 import { applyStandIns, createMatch, planRoster, step, toSnap, type Actor, type Sim } from "@/game/sim";
 import {
@@ -594,7 +595,7 @@ export function Session({
     if (!canvas || !parent || phase === "lobby") return;
     const apply = () => {
       const rect = parent.getBoundingClientRect();
-      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      const dpr = visualDpr(window.devicePixelRatio || 1);
       loop.viewW = Math.max(1, rect.width);
       loop.viewH = Math.max(1, rect.height);
       loop.dpr = dpr;
@@ -1302,7 +1303,7 @@ export function Session({
               <h1 className="font-display text-5xl leading-none">{role === "host" ? "On the air" : "In the lobby"}</h1>
               <p className="mt-2 text-sm text-muted">
                 {role === "host"
-                  ? "This device is already broadcasting. Friends on the same Wi-Fi open Still Life and tap Join."
+                  ? "This device is already broadcasting. Friends on the same Wi-Fi open Still Life HD and tap Join."
                   : "Stay on this screen until the host starts the round."}
               </p>
             </div>

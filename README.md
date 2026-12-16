@@ -1,6 +1,8 @@
-# Still Life
+# Still Life HD
 
-Still Life, a local prop hunt. Vite/TypeScript web app with Android and Electron desktop wrappers.
+Still Life HD is derived from [still-life-app](https://github.com/rc4dave-hub/still-life-app). It is the same local prop hunt: a Vite/TypeScript web app with Android and Electron desktop wrappers.
+
+The picture is drawn on a 2D canvas. Floors and walls are procedural textures (wood, carpet, concrete, brick) with baked contact shadows. Each prop is painted once into a cached picture, with grain, seams, screens, and fittings, then drawn as that picture. The flashlight is a warmer beam inside the same cone. No third-party images are bundled. On devices with about 4 GB of memory or less, the canvas resolution is capped automatically. There is no graphics menu.
 
 ## Web app
 
@@ -21,12 +23,12 @@ files into those folders before packaging the Android APK or the desktop app.
 No signing secrets are committed. The Android build reads the release signing settings from
 environment variables, falling back to a gitignored `android/keystore.properties` file:
 
-| Setting        | Environment variable        | `keystore.properties` key |
-| -------------- | --------------------------- | ------------------------- |
-| Keystore path  | `STILL_LIFE_STORE_FILE`     | `storeFile`               |
-| Keystore password | `STILL_LIFE_STORE_PASSWORD` | `storePassword`        |
-| Key alias      | `STILL_LIFE_KEY_ALIAS`      | `keyAlias`                |
-| Key password   | `STILL_LIFE_KEY_PASSWORD`   | `keyPassword`             |
+| Setting           | Environment variable        | `keystore.properties` key |
+| ----------------- | --------------------------- | ------------------------- |
+| Keystore path     | `STILL_LIFE_STORE_FILE`     | `storeFile`               |
+| Keystore password | `STILL_LIFE_STORE_PASSWORD` | `storePassword`           |
+| Key alias         | `STILL_LIFE_KEY_ALIAS`      | `keyAlias`                |
+| Key password      | `STILL_LIFE_KEY_PASSWORD`   | `keyPassword`             |
 
 `storeFile` is resolved relative to `android/app/` (for example `../still-life.keystore`), or
 give an absolute path.
