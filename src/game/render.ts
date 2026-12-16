@@ -1,5 +1,6 @@
 import { drawObject, drawPerson, warmPeople, warmTurns } from "./draw-objects";
 import { paintMap, smoothingQuality } from "./materials";
+import { prefersTouch } from "./platform";
 import { ZONE_LABEL } from "./map";
 import {
   TILE,
@@ -288,22 +289,30 @@ export function renderFrame(ctx: CanvasRenderingContext2D, args: RenderArgs) {
     camY += (Math.random() - 0.5) * fx.shake;
   }
 
+  // Land the baked floor on whole device pixels. A fractional camera makes the
+  // grain crawl while the view scrolls, which reads as judder on a phone.
+  const pix = dpr * scale;
+  let originX = dpr * (viewW / 2 - camX * scale);
+  let originY = dpr * (viewH / 2 - camY * scale);
+  if (pix > 0) {
+    originX = Math.round(originX);
+    originY = Math.round(originY);
+    camX = (dpr * (viewW / 2) - originX) / pix;
+    camY = (dpr * (viewH / 2) - originY) / pix;
+  }
+
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, viewW, viewH);
   ctx.fillStyle = "#0c0e0b";
   ctx.fillRect(0, 0, viewW, viewH);
 
   ctx.save();
-  ctx.setTransform(
-    dpr * scale,
-    0,
-    0,
-    dpr * scale,
-    dpr * (viewW / 2 - camX * scale),
-    dpr * (viewH / 2 - camY * scale),
-  );
+  ctx.setTransform(pix, 0, 0, pix, originX, originY);
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = smoothingQuality();
+  // The floor picture is already detailed. Bicubic resampling of that whole
+  // picture on every scroll is what a mid-range GPU drops frames on. Bilinear
+  // on touch keeps the baked art and stays inside a 120 Hz budget.
+  ctx.imageSmoothingQuality = prefersTouch() ? "low" : smoothingQuality();
   ctx.drawImage(bakeMap(map), 0, 0);
   if (args.highlight) {
     const h = args.highlight;
