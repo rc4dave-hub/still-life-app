@@ -312,6 +312,9 @@ export class P2PRoom {
 
     if (initiator) {
       // Creating the channels triggers negotiationneeded → the offer.
+      // Unordered and unreliable so a late packet never waits behind a lost
+      // one. Callers put a sequence on every input and snapshot and drop stale
+      // ones — this channel will deliver older packets after newer ones.
       this.attachChannel(
         slot,
         pc.createDataChannel("state", { ordered: false, maxRetransmits: 0 }),

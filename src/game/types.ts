@@ -219,12 +219,21 @@ export interface LobbyView {
   reason: string | null;
 }
 
+/** One fixed simulation tick of analog input. `seq` is monotonic per client. */
+export interface InputCmd {
+  seq: number;
+  mx: number;
+  my: number;
+  ax: number;
+  ay: number;
+}
+
 export type NetMsg =
   | { t: "hello"; name: string }
   | { t: "lobby"; lobby: LobbyView }
-  | { t: "in"; mx: number; my: number; ax: number; ay: number }
+  | { t: "in"; seq: number; cmds: InputCmd[] }
   | { t: "act"; kind: "disguise" | "drop" | "rotate" | "pulse" | "vote"; target?: string }
-  | { t: "snap"; snap: Snap }
+  | { t: "snap"; seq: number; ack: Record<string, number>; snap: Snap }
   | { t: "reset" };
 
 export function rateFor(w: number, h: number): number {

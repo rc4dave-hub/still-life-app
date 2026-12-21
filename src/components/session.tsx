@@ -3,7 +3,7 @@ import { ArrowLeft, RotateCw, Volume2, VolumeX } from "lucide-react";
 import { useP2PRoom } from "@/lib/multiplayer";
 import { isMuted, playCatch, playDisguise, playFootstep, playRound, playTick, playWin, setMuted, unlockAudio } from "@/game/audio";
 import "@/game/controls-probe";
-import { disguisePrompt, distToFootprint, generateMap, moveBody, nearestObject, ZONE_LABEL, zoneAt, type Body } from "@/game/map";
+import { disguisePrompt, distToFootprint, generateMap, nearestObject, ZONE_LABEL, zoneAt } from "@/game/map";
 import {
   burst,
   floatText,
@@ -16,7 +16,23 @@ import {
 } from "@/game/render";
 import { frameIntervalMs, noteFrameGap, visualDpr } from "@/game/materials";
 import { prefersTouch } from "@/game/platform";
-import { applyStandIns, createMatch, planRoster, step, toSnap, type Actor, type Sim } from "@/game/sim";
+import {
+  ClientPredictor,
+  clearPending,
+  createInputBuffer,
+  drainInputs,
+  FIXED_DT,
+  ingestInputs,
+  INPUT_HEARTBEAT_S,
+  pushRemoteSample,
+  remoteFromPlayer,
+  sampleRemote,
+  sameInput,
+  SNAP_INTERVAL_S,
+  type InputBuffer,
+  type RemoteTrack,
+} from "@/game/predict";
+import { applyLocomotion, applyStandIns, createMatch, planRoster, step, toBody, toSnap, type Actor, type Sim } from "@/game/sim";
 import {
   cleanName,
   formatClock,
@@ -28,8 +44,8 @@ import {
   roomId,
   SCORE_OPTIONS,
   AREAS,
-  slewAngle,
   type EndReason,
+  type InputCmd,
   type LobbyView,
   type NetMsg,
   type Phase,
@@ -39,7 +55,6 @@ import {
   type Snap,
   type SnapPlayer,
   type Stick,
-  speedFor,
   wrapAngle,
   ZERO_STICK,
 } from "@/game/types";
@@ -89,6 +104,10 @@ interface LoopState {
   poses: Map<string, { x: number; y: number; aim: number; rot: number }>;
   poseRound: number;
   inputs: Map<string, Stick>;
+  buffers: Map<string, InputBuffer>;
+  predictor: ClientPredictor;
+  remotes: Map<string, RemoteTrack>;
+  snapSeq: number;
   keys: Set<string>;
   move: { x: number; y: number };
   look: { x: number; y: number };
@@ -165,6 +184,27 @@ function clearEdges(s: LoopState) {
     stick.pulse = false;
     stick.vote = null;
   }
+}
+
+function ensureBuffer(s: LoopState, id: string): InputBuffer {
+  let buf = s.buffers.get(id);
+  if (!buf) {
+    buf = createInputBuffer();
+    s.buffers.set(id, buf);
+  }
+  return buf;
+}
+
+function publishSnap(s: LoopState) {
+  if (!s.sim) return;
+  s.snapSeq += 1;
+  const ack: Record<string, number> = {};
+  for (const actor of s.sim.actors) {
+    if (actor.bot || actor.id === s.selfId) continue;
+    ack[actor.id] = s.buffers.get(actor.id)?.lastApplied ?? 0;
+  }
+  const msg: NetMsg = { t: "snap", seq: s.snapSeq, ack, snap: toSnap(s.sim) };
+  s.broadcast(msg);
 }
 
 function reactTo(
@@ -347,6 +387,10 @@ export function Session({
       poses: new Map(),
       poseRound: 0,
       inputs: new Map(),
+      buffers: new Map(),
+      predictor: new ClientPredictor(),
+      remotes: new Map(),
+      snapSeq: 0,
       keys: new Set(),
       move: { x: 0, y: 0 },
       look: { x: 0, y: 0 },
@@ -461,15 +505,14 @@ export function Session({
           loop.phase = "lobby";
           loop.seenRound = 0;
           loop.winPlayed = false;
+          loop.predictor.clearRound();
+          loop.remotes.clear();
+          loop.poses.clear();
+          loop.poseRound = 0;
           setPhase("lobby");
         }
         if (msg.t === "in" && role === "host") {
-          const stick = loop.inputs.get(from) ?? { ...ZERO_STICK };
-          stick.mx = msg.mx;
-          stick.my = msg.my;
-          stick.ax = msg.ax;
-          stick.ay = msg.ay;
-          loop.inputs.set(from, stick);
+          ingestInputs(ensureBuffer(loop, from), msg.cmds, performance.now());
         }
         if (msg.t === "act" && role === "host") {
           const stick = loop.inputs.get(from) ?? { ...ZERO_STICK };
@@ -480,9 +523,8 @@ export function Session({
           if (msg.kind === "vote" && msg.target) stick.vote = msg.target;
           loop.inputs.set(from, stick);
         }
-        if (msg.t === "snap") {
-          loop.snap = msg.snap;
-          loop.snapAt = performance.now();
+        if (msg.t === "snap" && role === "client") {
+          if (!Number.isInteger(msg.seq) || msg.seq <= loop.predictor.lastSnapSeq) return;
           const fallback = mapExtent(Math.max(2, msg.snap.players.length));
           const cols = msg.snap.cols || fallback.cols;
           const rows = msg.snap.rows || fallback.rows;
@@ -496,7 +538,23 @@ export function Session({
             loop.map = generateMap(msg.snap.seed, msg.snap.area, cols, rows);
             prepareMap(loop.map);
           }
-          if (role === "client" && loop.phase !== msg.snap.phase) {
+          if (!loop.map) return;
+          if (msg.snap.round !== loop.poseRound) {
+            loop.poses.clear();
+            loop.remotes.clear();
+            loop.poseRound = msg.snap.round;
+          }
+          const applied = loop.predictor.apply(msg.seq, msg.ack, msg.snap, loop.selfId, loop.map);
+          if (!applied) return;
+          const now = performance.now();
+          for (const player of msg.snap.players) {
+            if (player.id === loop.selfId) continue;
+            const prev = loop.remotes.get(player.id) ?? null;
+            loop.remotes.set(player.id, pushRemoteSample(prev, remoteFromPlayer(player), msg.seq, now));
+          }
+          loop.snap = msg.snap;
+          loop.snapAt = now;
+          if (loop.phase !== msg.snap.phase) {
             loop.phase = msg.snap.phase;
             setPhase(msg.snap.phase);
           }
@@ -615,6 +673,8 @@ export function Session({
     let last = performance.now();
     let acc = 0;
     let sendAcc = 0;
+    let lastSent: InputCmd | null = null;
+    let sentRound = -1;
     let hudAcc = 0;
     let mounted = true;
     let pacePhase = 0;
@@ -636,9 +696,9 @@ export function Session({
 
       if (s.role === "host" && s.sim) {
         acc += dt;
-        const fixed = 1 / 60;
-        while (acc >= fixed) {
+        while (acc >= FIXED_DT) {
           const human = new Map<string, Stick>();
+          const tickNow = performance.now();
           for (const actor of s.sim.actors) {
             if (actor.bot) continue;
             if (actor.id === s.selfId) {
@@ -650,10 +710,27 @@ export function Session({
               if (s.vote) local.vote = s.vote;
               human.set(actor.id, local);
             } else {
-              human.set(actor.id, s.inputs.get(actor.id) ?? { ...ZERO_STICK });
+              const buf = ensureBuffer(s, actor.id);
+              const drained = drainInputs(buf, tickNow);
+              if (drained.length > 1) {
+                applyLocomotion(actor, drained[0]!, FIXED_DT, s.sim.map, s.sim.actors.map(toBody));
+              }
+              const analog = drained[drained.length - 1];
+              const edge = s.inputs.get(actor.id) ?? ZERO_STICK;
+              human.set(actor.id, {
+                mx: analog?.mx ?? 0,
+                my: analog?.my ?? 0,
+                ax: analog?.ax ?? 0,
+                ay: analog?.ay ?? 0,
+                disguise: edge.disguise,
+                drop: edge.drop,
+                rotate: edge.rotate,
+                pulse: edge.pulse,
+                vote: edge.vote,
+              });
             }
           }
-          step(s.sim, human, fixed);
+          step(s.sim, human, FIXED_DT);
           clearEdges(s);
           for (const actor of s.sim.actors) {
             const prev = s.memory.get(actor.id);
@@ -675,13 +752,12 @@ export function Session({
             s.phase = s.sim.phase;
             if (mounted) setPhase(s.sim.phase);
           }
-          acc -= fixed;
+          acc -= FIXED_DT;
         }
         sendAcc += dt;
-        if (sendAcc >= 0.05) {
-          sendAcc = 0;
-          const snap = toSnap(s.sim);
-          s.broadcast({ t: "snap", snap });
+        if (sendAcc >= SNAP_INTERVAL_S) {
+          sendAcc = Math.min(sendAcc - SNAP_INTERVAL_S, SNAP_INTERVAL_S);
+          publishSnap(s);
         }
         if (s.sim.phase === "play" && s.sim.round !== s.seenRound) {
           s.seenRound = s.sim.round;
@@ -708,67 +784,77 @@ export function Session({
       }
 
       if (s.role === "client" && s.snap && s.map) {
-        if (s.snap.round !== s.poseRound) {
-          s.poses.clear();
-          s.poseRound = s.snap.round;
+        if (s.predictor.motion) {
+          acc += dt;
+          if (s.predictor.round !== sentRound) {
+            sentRound = s.predictor.round;
+            lastSent = null;
+          }
+          let changed = lastSent === null;
+          let produced = false;
+          let driving = false;
+          while (acc >= FIXED_DT) {
+            const cmd = s.predictor.push(stick.mx, stick.my, stick.ax, stick.ay);
+            produced = true;
+            if (Math.hypot(cmd.mx, cmd.my) > 0.02 || Math.hypot(cmd.ax, cmd.ay) > 0.2) driving = true;
+            if (!lastSent || !sameInput(cmd, lastSent)) changed = true;
+            acc -= FIXED_DT;
+          }
+          sendAcc += dt;
+          // Direction changes go out on this frame. Held movement streams with
+          // each tick so the host buffer does not run dry. Idle sticks heartbeat.
+          if (s.phase !== "lobby" && produced && (changed || driving || sendAcc >= INPUT_HEARTBEAT_S)) {
+            const cmds = s.predictor.tail();
+            const newest = cmds[cmds.length - 1];
+            if (newest) {
+              sendAcc = 0;
+              lastSent = newest;
+              s.broadcast({ t: "in", seq: newest.seq, cmds });
+            }
+          }
+          s.predictor.decay(dt);
         }
-        const age = Math.min(0.1, (performance.now() - s.snapAt) / 1000);
+        const lead = Math.max(0, Math.min(acc, FIXED_DT));
+        const view = s.predictor.view();
+        const motion = s.predictor.motion;
         for (const p of s.snap.players) {
           let pose = s.poses.get(p.id);
           if (!pose) {
             pose = { x: p.x, y: p.y, aim: p.aim, rot: p.rot };
             s.poses.set(p.id, pose);
           }
-          if (p.id === s.selfId && p.alive) {
-            const speed = speedFor(p.role, Boolean(p.kind), p.ow, p.oh);
-            let mx = stick.mx;
-            let my = stick.my;
-            const mag = Math.hypot(mx, my);
-            if (mag > 1) {
-              mx /= mag;
-              my /= mag;
-            }
-            const bodies: Body[] = s.snap.players.map((other) => {
-              const otherPose = s.poses.get(other.id);
-              return {
-                id: other.id,
-                x: other.id === p.id ? pose.x : (otherPose?.x ?? other.x),
-                y: other.id === p.id ? pose.y : (otherPose?.y ?? other.y),
-                alive: other.alive,
-                role: other.role,
-                kind: other.kind,
-                ow: other.ow,
-                oh: other.oh,
-                rot: other.rot,
-              };
-            });
-            const selfBody = bodies.find((b) => b.id === p.id)!;
-            const moved = moveBody(s.map, selfBody, bodies, mx * speed * dt, my * speed * dt);
-            const err = Math.hypot(moved.x - p.x, moved.y - p.y);
-            if (err > 70) {
-              pose.x = p.x;
-              pose.y = p.y;
-            } else {
-              pose.x = moved.x + (p.x - moved.x) * 0.12;
-              pose.y = moved.y + (p.y - moved.y) * 0.12;
-            }
-            if (p.role === "hunter" && Math.hypot(stick.ax, stick.ay) > 0.2) {
-              pose.aim = slewAngle(pose.aim, Math.atan2(stick.ay, stick.ax), dt);
-              const aimErr = wrapAngle(p.aim - pose.aim);
-              if (Math.abs(aimErr) > 0.7) pose.aim = wrapAngle(pose.aim + aimErr * 0.15);
-            } else {
-              pose.aim = wrapAngle(pose.aim + wrapAngle(p.aim - pose.aim) * 0.35);
-            }
+          if (p.id === s.selfId && view && motion) {
+            pose.x = view.x + motion.vx * lead;
+            pose.y = view.y + motion.vy * lead;
+            pose.aim = wrapAngle(view.aim + motion.aimW * lead);
+            const spin = 1 - Math.exp(-dt / 0.05);
+            pose.rot = wrapAngle(pose.rot + wrapAngle(p.rot - pose.rot) * spin);
+          } else if (p.id === s.selfId) {
+            pose.x = p.x;
+            pose.y = p.y;
+            pose.aim = p.aim;
+            pose.rot = p.rot;
           } else {
-            const tx = p.x + p.vx * age;
-            const ty = p.y + p.vy * age;
-            const k = 1 - Math.exp(-14 * dt);
-            pose.x += (tx - pose.x) * k;
-            pose.y += (ty - pose.y) * k;
-            pose.aim += wrapAngle(p.aim - pose.aim) * k;
+            const track = s.remotes.get(p.id);
+            const sample = track ? sampleRemote(track, now) : remoteFromPlayer(p);
+            pose.x = sample.x;
+            pose.y = sample.y;
+            pose.aim = sample.aim;
+            pose.rot = sample.rot;
           }
-          const spin = 1 - Math.exp(-dt / 0.05);
-          pose.rot = wrapAngle(pose.rot + wrapAngle(p.rot - pose.rot) * spin);
+        }
+        if (s.phase !== "lobby" && (s.disguise || s.drop || s.rotate || s.pulse || s.vote)) {
+          const me = s.snap.players.find((p) => p.id === s.selfId);
+          const selfPose = s.poses.get(s.selfId);
+          if (me && selfPose) {
+            const prompt = disguisePrompt(s.map, selfPose.x, selfPose.y, me.kind, me.ow, me.oh);
+            if (s.vote) s.send({ t: "act", kind: "vote", target: s.vote });
+            else if (s.pulse && me.role === "hunter") s.send({ t: "act", kind: "pulse" });
+            else if (s.rotate && me.kind) s.send({ t: "act", kind: "rotate" });
+            else if (s.drop || (s.disguise && prompt.mode === "drop")) s.send({ t: "act", kind: "drop" });
+            else if (s.disguise && prompt.mode === "disguise") s.send({ t: "act", kind: "disguise" });
+            clearEdges(s);
+          }
         }
         if (s.snap.phase === "play" && s.seenRound !== s.snap.round) {
           const me = s.snap.players.find((p) => p.id === s.selfId);
@@ -807,24 +893,6 @@ export function Session({
             playTick();
           }
           if (ceil > 5) s.lastBeep = 99;
-        }
-        sendAcc += dt;
-        if (sendAcc >= 0.05 && s.phase !== "lobby") {
-          sendAcc = 0;
-          s.broadcast({ t: "in", mx: stick.mx, my: stick.my, ax: stick.ax, ay: stick.ay });
-          if (s.disguise || s.drop || s.rotate || s.pulse || s.vote) {
-            const me = s.snap.players.find((p) => p.id === s.selfId);
-            const pose = s.poses.get(s.selfId);
-            if (me && pose) {
-              const prompt = disguisePrompt(s.map, pose.x, pose.y, me.kind, me.ow, me.oh);
-              if (s.vote) s.send({ t: "act", kind: "vote", target: s.vote });
-              else if (s.pulse && me.role === "hunter") s.send({ t: "act", kind: "pulse" });
-              else if (s.rotate && me.kind) s.send({ t: "act", kind: "rotate" });
-              else if (s.drop || (s.disguise && prompt.mode === "drop")) s.send({ t: "act", kind: "drop" });
-              else if (s.disguise && prompt.mode === "disguise") s.send({ t: "act", kind: "disguise" });
-            }
-            clearEdges(s);
-          }
         }
         if (s.hostId && s.phase !== "lobby") {
           const present = s.peers.some((p) => p.id === s.hostId);
@@ -984,8 +1052,15 @@ export function Session({
     loop.phase = "play";
     setPhase("play");
     const snap = toSnap(sim);
-    p2p.send({ t: "snap", snap });
-    p2p.broadcast({ t: "snap", snap });
+    loop.snapSeq += 1;
+    const ack: Record<string, number> = {};
+    for (const actor of sim.actors) {
+      if (actor.bot || actor.id === loop.selfId) continue;
+      ack[actor.id] = loop.buffers.get(actor.id)?.lastApplied ?? 0;
+    }
+    const opening: NetMsg = { t: "snap", seq: loop.snapSeq, ack, snap };
+    p2p.send(opening);
+    p2p.broadcast(opening);
     void fetch("/api/lobby", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1000,6 +1075,7 @@ export function Session({
     loop.seenRound = 0;
     loop.winPlayed = false;
     loop.memory.clear();
+    for (const buf of loop.buffers.values()) clearPending(buf);
     setPhase("lobby");
     p2p.send({ t: "reset" });
   }
