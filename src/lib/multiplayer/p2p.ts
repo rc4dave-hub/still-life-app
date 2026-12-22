@@ -173,6 +173,14 @@ export class P2PRoom {
     return [...this.peers.values()].map((s) => ({ ...s.info }));
   }
 
+  /** iOS freezes timers in the background; poll and ping immediately on return. */
+  resume(): void {
+    if (this.closed) return;
+    this.schedulePoll(0);
+    this.pingAll();
+    this.watchdog();
+  }
+
   private rtcPath(query?: URLSearchParams): string {
     const params = new URLSearchParams(query);
     if (this.opts.signalRelay) params.set("relay", this.opts.signalRelay);

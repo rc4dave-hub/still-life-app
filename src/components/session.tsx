@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ArrowLeft, RotateCw, Volume2, VolumeX } from "lucide-react";
 import { useP2PRoom } from "@/lib/multiplayer";
-import { isMuted, playCatch, playDisguise, playFootstep, playRound, playTick, playWin, setMuted, unlockAudio } from "@/game/audio";
+import { bindAudioResume, isMuted, playCatch, playDisguise, playFootstep, playRound, playTick, playWin, setMuted, unlockAudio } from "@/game/audio";
 import "@/game/controls-probe";
 import { disguisePrompt, distToFootprint, generateMap, nearestObject, ZONE_LABEL, zoneAt } from "@/game/map";
 import {
@@ -16,7 +16,7 @@ import {
 } from "@/game/render";
 import { frameIntervalMs, noteFrameGap, visualDpr } from "@/game/materials";
 import { captureGameKeyDown, isEditableKeyboardTarget } from "@/game/keyboard";
-import { prefersTouch } from "@/game/platform";
+import { onAppResume, prefersTouch } from "@/game/platform";
 import {
   ClientPredictor,
   clearPending,
@@ -461,6 +461,25 @@ export function Session({
   if (role === "host") loop.hostId = p2p.selfId;
 
   useEffect(() => {
+    bindAudioResume();
+    const unlock = () => unlockAudio();
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("touchstart", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("touchstart", unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    return onAppResume(() => {
+      unlockAudio();
+      loop.hostGoneFor = 0;
+      p2p.resume();
+    });
+  }, [loop, p2p.resume]);
+
+  useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       if (captureGameKeyDown(loop.keys, { code: e.code, target: e.target, active: document.activeElement })) {
         e.preventDefault();
@@ -507,7 +526,11 @@ export function Session({
       if (clientLobby?.seats.some((s) => s.id === p2p.selfId)) return;
       hello();
     }, 700);
-    return () => window.clearInterval(id);
+    const stopResume = onAppResume(() => hello());
+    return () => {
+      stopResume();
+      window.clearInterval(id);
+    };
   }, [role, p2p.joined, p2p.send, p2p.selfId, name, joinPassword, removed, clientLobby]);
 
   useEffect(
@@ -698,8 +721,10 @@ export function Session({
     };
     beat();
     const id = window.setInterval(beat, 1500);
+    const stopResume = onAppResume(() => beat());
     return () => {
       stop = true;
+      stopResume();
       window.clearInterval(id);
       void fetch("/api/lobby", {
         method: "POST",
@@ -958,9 +983,12 @@ export function Session({
         if (s.hostId && s.phase !== "lobby") {
           const present = s.peers.some((p) => p.id === s.hostId);
           if (present) s.sawHost = true;
-          if (s.sawHost && !present) s.hostGoneFor += dt;
+          if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+            s.hostGoneFor = 0;
+          } else if (s.sawHost && !present) s.hostGoneFor += dt;
           else s.hostGoneFor = 0;
-          if (s.hostGoneFor > 3.5 && mounted) setHostLeft(true);
+          // A brief iPhone app switch can drop the host for a few seconds while ICE recovers.
+          if (s.hostGoneFor > 6 && mounted) setHostLeft(true);
         }
       }
 
@@ -1274,7 +1302,7 @@ export function Session({
             lightRef.current = el;
             loop.lightEl = el;
           }}
-          className="pointer-events-none absolute top-14 right-3 z-30 size-3.5 rounded-full bg-[#ff2a2a]"
+          className="pointer-events-none absolute top-[calc(3.5rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-30 size-3.5 rounded-full bg-[#ff2a2a]"
           style={{ opacity: 0 }}
           aria-hidden
         />
@@ -1282,7 +1310,7 @@ export function Session({
 
       {playing && hud && (
         <>
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 px-3 pt-2">
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
             <div className="pointer-events-auto flex items-center gap-2">
               <button
                 type="button"
@@ -1329,13 +1357,13 @@ export function Session({
             </div>
           </div>
           {hud.banner && (
-            <div className="pointer-events-none absolute inset-x-0 top-16 z-10 px-6 text-center">
+            <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-10 px-6 text-center">
               <div className="font-display text-4xl text-fg">{hud.banner.title}</div>
               <div className="mt-1 text-sm text-muted">{hud.banner.sub}</div>
             </div>
           )}
           {selfHud && !selfHud.alive && phase === "play" && (
-            <div className="pointer-events-none absolute inset-x-0 top-16 z-10 text-center">
+            <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-10 text-center">
               <span className="inline-block rounded-full border border-line bg-surface px-4 py-2 text-sm text-muted">
                 Caught. You can still vote when the round ends.
               </span>
@@ -1345,7 +1373,7 @@ export function Session({
       )}
 
       {showMoveTouch && (
-        <div className="absolute bottom-6 left-4 z-10">
+        <div className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-10">
           <Joystick
             label="Move"
             tone="amber"
@@ -1361,11 +1389,11 @@ export function Session({
           <TouchButton
             disabled={(selfHud?.pulse ?? 0) > 0}
             onPress={doPulse}
-            className="absolute right-4 bottom-52 z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink disabled:opacity-40"
+            className="absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(13rem+env(safe-area-inset-bottom))] z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink disabled:opacity-40"
           >
             {catchStillLabel(selfHud?.pulse ?? 0)}
           </TouchButton>
-          <div className="absolute right-4 bottom-6 z-10">
+          <div className="absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-10">
             <Joystick
               label="Look"
               tone="amber"
@@ -1379,7 +1407,7 @@ export function Session({
         </>
       )}
       {showActionTouch && hud && (
-        <div className="absolute right-4 bottom-8 z-10 flex flex-col items-end gap-3">
+        <div className="absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[max(2rem,env(safe-area-inset-bottom))] z-10 flex flex-col items-end gap-3">
           {selfHud?.kind && (
             <TouchButton
               onPress={doRotate}
@@ -1406,14 +1434,14 @@ export function Session({
           onClick={doPulse}
           disabled={(selfHud?.pulse ?? 0) > 0}
           aria-label={catchStillLabel(selfHud?.pulse ?? 0)}
-          className="absolute right-4 bottom-20 z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink tabular-nums disabled:opacity-40"
+          className="absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[max(5rem,calc(1.25rem+env(safe-area-inset-bottom)))] z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink tabular-nums disabled:opacity-40"
         >
           {catchStillLabel(selfHud?.pulse ?? 0)}
         </button>
       )}
 
       {playing && phase === "play" && !touch && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 text-center text-xs text-muted">
+        <div className="pointer-events-none absolute inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 px-[max(0.75rem,env(safe-area-inset-left))] text-center text-xs text-muted">
           {selfHud?.role === "hunter"
             ? "WASD or arrows to move · mouse aims the light · left click catches still"
             : "WASD or arrows to move · left click disguises · right click rotates, even while walking"}
@@ -1421,7 +1449,7 @@ export function Session({
       )}
 
       {phase === "vote" && hud && (
-        <div className="absolute inset-x-0 bottom-0 z-20 max-h-[70%] overflow-y-auto rounded-t-3xl border border-line bg-surface px-4 pt-5 pb-8">
+        <div className="absolute inset-x-0 bottom-0 z-20 max-h-[70%] overflow-y-auto rounded-t-3xl border border-line bg-surface px-[max(1rem,env(safe-area-inset-left))] pt-5 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))]">
           <div className="text-xs tracking-widest text-muted uppercase">
             {hud.endReason === "cleared" ? "Every prop was caught" : "The clock ran out"}
           </div>
@@ -1455,7 +1483,7 @@ export function Session({
 
       {phase === "matchend" && hud && (
         <div className="absolute inset-0 z-20 flex items-end bg-bg/80">
-          <div className="w-full rounded-t-3xl border border-line bg-surface px-5 pt-6 pb-8">
+          <div className="w-full rounded-t-3xl border border-line bg-surface px-[max(1.25rem,env(safe-area-inset-left))] pt-6 pr-[max(1.25rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))]">
             <div className="text-xs tracking-widest text-amber uppercase">Match over</div>
             <h2 className="font-display text-3xl leading-tight">The match winner is</h2>
             <p className="font-display mt-1 text-5xl text-amber">{winnerName(hud)}</p>
@@ -1486,7 +1514,7 @@ export function Session({
 
       {phase === "lobby" && (
         <div className="floor-grid absolute inset-0 overflow-y-auto">
-          <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-5 px-5 py-6">
+          <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-5 px-[max(1.25rem,env(safe-area-inset-left))] pt-[max(1.5rem,env(safe-area-inset-top))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between">
               <button type="button" onClick={() => onLeave()} className="text-sm text-muted">
                 Leave
@@ -1724,7 +1752,7 @@ export function Session({
       )}
 
       {confirmLeave && (
-        <div className="absolute inset-0 z-30 flex items-end bg-bg/70 px-4 pb-8">
+        <div className="absolute inset-0 z-30 flex items-end bg-bg/70 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))]">
           <div className="w-full rounded-3xl border border-line bg-surface p-5">
             <h2 className="font-display text-3xl">Leave this match?</h2>
             <div className="mt-4 grid grid-cols-2 gap-3">
@@ -1740,7 +1768,7 @@ export function Session({
       )}
 
       {hostLeft && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 px-6 text-center">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 px-[max(1.5rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pr-[max(1.5rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] text-center">
           <div>
             <h2 className="font-display text-4xl">The host left</h2>
             <button type="button" onClick={() => onLeave()} className="mt-4 h-12 rounded-full bg-amber px-6 font-semibold text-amber-ink">
@@ -1751,7 +1779,7 @@ export function Session({
       )}
 
       {(removed || p2p.rejected) && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 px-6 text-center">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 px-[max(1.5rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pr-[max(1.5rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] text-center">
           <div>
             <h2 className="font-display text-4xl">{removed === JOIN_ERRORS.kicked ? "Removed" : "Can’t join"}</h2>
             <p className="mt-3 text-sm text-muted">{removed ?? p2p.rejected}</p>
@@ -1788,9 +1816,16 @@ function TouchButton({
   children: ReactNode;
 }) {
   const pointer = useRef<number | null>(null);
-  function end(e: ReactPointerEvent<HTMLButtonElement>) {
+  function clear(e: ReactPointerEvent<HTMLButtonElement>) {
     if (pointer.current !== e.pointerId) return;
     pointer.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  }
+  function end(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (pointer.current !== e.pointerId) return;
+    clear(e);
     if (disabled) return;
     const box = e.currentTarget.getBoundingClientRect();
     const inside =
@@ -1807,9 +1842,11 @@ function TouchButton({
       onPointerDown={(e) => {
         if (disabled || pointer.current != null) return;
         pointer.current = e.pointerId;
+        e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerUp={end}
-      onPointerCancel={(e) => {
+      onPointerCancel={clear}
+      onLostPointerCapture={(e) => {
         if (pointer.current === e.pointerId) pointer.current = null;
       }}
     >
