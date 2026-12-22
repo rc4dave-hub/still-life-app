@@ -29,6 +29,8 @@ export function pulseMarkOffset(elapsed: number, index: number): { x: number; y:
   return { x: Math.cos(a) * orbit, y: Math.sin(a) * orbit };
 }
 export const MOVE_SPEED = 18;
+/** A disguised prop must stay still this long before they can drop the disguise. */
+export const DROP_STILL_SECONDS = 0.5;
 /** A disguise quarter-turn takes this long, and it keeps going while you walk. */
 export const ROTATE_SECONDS = 0.5;
 export const DISGUISE_REACH = 40;

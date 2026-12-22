@@ -8,6 +8,7 @@ import {
   disguiseRate,
   type EndReason,
   inCone,
+  DROP_STILL_SECONDS,
   MOVE_SPEED,
   ROTATE_SECONDS,
   type MapData,
@@ -66,6 +67,8 @@ export interface Actor {
   rot: number;
   /** Radians still left in the current turn. Movement does not cancel it. */
   turn: number;
+  /** Seconds spent at or below the still-speed threshold. Dropping a disguise needs `DROP_STILL_SECONDS`. */
+  stillFor: number;
   score: number;
   hunted: number;
   cool: number;
@@ -231,6 +234,7 @@ function placeActors(map: MapData, roster: RosterEntry[], rng: () => number): Ac
       oh: 0,
       rot: 0,
       turn: 0,
+      stillFor: 0,
       score: 0,
       hunted: r.role === "hunter" ? 1 : 0,
       cool: 0,
@@ -613,8 +617,10 @@ function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
   } else {
     actor.turn = 0;
   }
+  if (movingOf(actor)) actor.stillFor = 0;
+  else actor.stillFor += dt;
   if (stick.disguise) applyDisguise(actor, sim.map);
-  if (stick.drop) clearDisguise(actor);
+  if (stick.drop && actor.stillFor + 1e-9 >= DROP_STILL_SECONDS) clearDisguise(actor);
   if (actor.cool > 0) actor.cool -= dt;
   if (actor.pulse > 0) actor.pulse = Math.max(0, actor.pulse - dt);
 }
@@ -704,6 +710,7 @@ function resolveVotes(sim: Sim) {
     actor.alive = true;
     actor.caughtBy = null;
     clearDisguise(actor);
+    actor.stillFor = 0;
     actor.cool = 0;
     actor.pulse = 0;
     actor.vx = 0;
