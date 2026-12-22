@@ -53,6 +53,7 @@ function player(over: Partial<SnapPlayer> = {}): SnapPlayer {
     score: 0,
     hunted: 1,
     pulse: 0,
+    stillFor: 0,
     handicap: false,
     ...over,
   };

@@ -866,6 +866,7 @@ export function toSnap(sim: Sim): Snap {
     score: Math.floor(a.score),
     hunted: a.hunted,
     pulse: Math.round(a.pulse * 10) / 10,
+    stillFor: Math.round(a.stillFor * 100) / 100,
     handicap: a.handicap,
   }));
   return {
