@@ -42,6 +42,7 @@ import {
   MAX_PLAYERS,
   areaSpan,
   disguiseMultiplier,
+  DROP_STILL_SECONDS,
   roomId,
   SCORE_OPTIONS,
   AREAS,
@@ -1095,6 +1096,7 @@ export function Session({
     if (!map || !self) return;
     const prompt = disguisePrompt(map, self.x, self.y, self.kind, self.ow, self.oh);
     if (prompt.mode === "none") return;
+    if (prompt.mode === "drop" && dropStillWait(hud?.self ?? null) > 0) return;
     if (role === "host") {
       if (prompt.mode === "drop") s.drop = true;
       else s.disguise = true;
@@ -1150,6 +1152,7 @@ export function Session({
   const showMoveTouch = showMove && touch;
   const showLookTouch = showLook && touch;
   const showActionTouch = showAction && touch;
+  const dropWait = hud?.action.mode === "drop" ? dropStillWait(selfHud) : 0;
 
   return (
     <div className="game-root relative h-dvh w-full overflow-hidden bg-bg text-fg" style={{ touchAction: "none" }}>
@@ -1312,11 +1315,11 @@ export function Session({
             </TouchButton>
           )}
           <TouchButton
-            disabled={hud.action.mode === "none"}
+            disabled={hud.action.mode === "none" || dropWait > 0}
             onPress={doAction}
             className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink disabled:opacity-40"
           >
-            {hud.action.label}
+            {dropWait > 0 ? dropDisguiseLabel(dropWait) : hud.action.label}
           </TouchButton>
         </div>
       )}
@@ -1330,6 +1333,18 @@ export function Session({
           className="absolute right-4 bottom-20 z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink tabular-nums disabled:opacity-40"
         >
           {catchStillLabel(selfHud?.pulse ?? 0)}
+        </button>
+      )}
+
+      {showAction && !touch && hud?.action.mode === "drop" && (
+        <button
+          type="button"
+          onClick={doAction}
+          disabled={dropWait > 0}
+          aria-label={dropWait > 0 ? dropDisguiseLabel(dropWait) : "Drop disguise"}
+          className="absolute right-4 bottom-20 z-10 flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink tabular-nums disabled:opacity-40"
+        >
+          {dropWait > 0 ? dropDisguiseLabel(dropWait) : "Drop disguise"}
         </button>
       )}
 
@@ -1608,6 +1623,18 @@ export function Session({
 /** Same readout as the phone button. Desktop hides that button, so it needs its own. */
 function catchStillLabel(pulse: number): string {
   return pulse > 0 ? `${Math.ceil(pulse)}s` : "Catch still";
+}
+
+/** Seconds left before a disguised prop can drop. Zero once the standstill is done. */
+function dropStillWait(self: SnapPlayer | null): number {
+  if (!self?.kind) return 0;
+  const left = DROP_STILL_SECONDS - (self.stillFor ?? 0);
+  return left > 1e-9 ? left : 0;
+}
+
+/** Same countdown style as Catch still: whole seconds, then the ready label. */
+function dropDisguiseLabel(wait: number): string {
+  return wait > 0 ? `${Math.ceil(wait)}s` : "Drop disguise";
 }
 
 function TouchButton({
