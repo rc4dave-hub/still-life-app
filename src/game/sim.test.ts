@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { blockedAt, nearestObject } from "./map.ts";
 import { FIXED_DT } from "./predict.ts";
-import { createMatch, step, type Sim } from "./sim.ts";
+import { createMatch, step, toSnap, type Sim } from "./sim.ts";
 import { DROP_STILL_SECONDS, MOVE_SPEED, PLAYER_R, ZERO_STICK, type Settings, type Stick } from "./types.ts";
 
 const SETTINGS: Settings = {
@@ -124,5 +124,16 @@ describe("drop disguise still delay", () => {
     holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT));
     tick(sim, { drop: true });
     assert.equal(prop.kind, null);
+  });
+
+  it("reports still time on the snapshot so the drop wait can count down", () => {
+    const sim = match();
+    disguise(sim);
+    walk(sim);
+    const moving = toSnap(sim).players.find((p) => p.id === "p")!;
+    assert.equal(moving.stillFor, 0);
+    holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT));
+    const ready = toSnap(sim).players.find((p) => p.id === "p")!;
+    assert.ok(ready.stillFor >= DROP_STILL_SECONDS);
   });
 });
