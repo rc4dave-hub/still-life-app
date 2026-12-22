@@ -300,6 +300,20 @@ export function formatClock(sec: number): string {
   return `${m}:${r.toString().padStart(2, "0")}`;
 }
 
+/** Seconds still left before a disguised prop can drop. Zero once the wait is done. */
+export function dropStillLeft(self: { kind: unknown; stillFor?: number } | null): number {
+  if (!self?.kind) return 0;
+  const stillFor = self.stillFor ?? 0;
+  if (stillFor + 1e-6 >= DROP_STILL_SECONDS) return 0;
+  return Math.max(0, DROP_STILL_SECONDS - stillFor);
+}
+
+/** Tenths countdown while the drop wait is running: 0.5s, 0.4s, … 0.1s. */
+export function dropStillLabel(stillLeft: number): string {
+  const tenths = Math.max(1, Math.ceil(stillLeft * 10 - 1e-6));
+  return `${(tenths / 10).toFixed(1)}s`;
+}
+
 export function wrapAngle(a: number): number {
   let v = a;
   while (v > Math.PI) v -= Math.PI * 2;
