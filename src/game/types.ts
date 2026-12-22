@@ -217,6 +217,7 @@ export interface LobbyView {
   roster: RosterEntry[];
   canStart: boolean;
   reason: string | null;
+  private?: boolean;
 }
 
 /** One fixed simulation tick of analog input. `seq` is monotonic per client. */
@@ -229,12 +230,14 @@ export interface InputCmd {
 }
 
 export type NetMsg =
-  | { t: "hello"; name: string }
+  | { t: "hello"; name: string; password?: string }
   | { t: "lobby"; lobby: LobbyView }
   | { t: "in"; seq: number; cmds: InputCmd[] }
   | { t: "act"; kind: "disguise" | "drop" | "rotate" | "pulse" | "vote"; target?: string }
   | { t: "snap"; seq: number; ack: Record<string, number>; snap: Snap }
-  | { t: "reset" };
+  | { t: "reset" }
+  | { t: "deny"; reason: string }
+  | { t: "kicked"; reason: string };
 
 export function rateFor(w: number, h: number): number {
   const area = w * h;
@@ -336,6 +339,8 @@ export interface LobbyListing {
   area: AreaId;
   players: number;
   maxPlayers: number;
+  /** True when the host locked the lobby with a password. */
+  private?: boolean;
   /** Set when this listing lives on another phone. Joining opens that phone. */
   origin?: string;
 }

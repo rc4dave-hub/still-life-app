@@ -6,6 +6,9 @@ export interface UseP2PRoomOptions {
   name?: string;
   /** Host origin when this computer joined a game that lives on another device. */
   signalRelay?: string;
+  ticket?: string;
+  enabled?: boolean;
+  onRejected?: (reason: string) => void;
 }
 
 export interface P2PRoomHandle {
@@ -13,6 +16,7 @@ export interface P2PRoomHandle {
   room: string;
   peers: PeerInfo[];
   joined: boolean;
+  rejected: string | null;
   broadcast: (data: unknown) => void;
   send: (data: unknown, peerId?: string) => void;
   onMessage: (
@@ -30,24 +34,34 @@ export function useP2PRoom(options: UseP2PRoomOptions = {}): P2PRoomHandle {
   const [room] = useState(() => options.room ?? defaultRoom());
   const [name] = useState(() => options.name ?? selfId);
   const relay = options.signalRelay ?? "";
+  const ticket = options.ticket ?? "";
+  const enabled = options.enabled ?? true;
+  const onRejected = options.onRejected;
   const [peers, setPeers] = useState<PeerInfo[]>([]);
   const [joined, setJoined] = useState(false);
+  const [rejected, setRejected] = useState<string | null>(null);
   const roomRef = useRef<P2PRoom | null>(null);
   const listeners = useRef(
     new Set<(from: string, data: unknown, channel: "state" | "reliable") => void>(),
   );
 
   useEffect(() => {
+    if (!enabled) return;
     const p2p = new P2PRoom({
       room,
       selfId,
       name,
       signalRelay: relay || undefined,
+      ticket: ticket || undefined,
       onPeersChanged: setPeers,
       onMessage: (from, data, channel) => {
         for (const fn of listeners.current) fn(from, data, channel);
       },
       onConnected: () => setJoined(true),
+      onRejected: (reason) => {
+        setRejected(reason);
+        onRejected?.(reason);
+      },
     });
     roomRef.current = p2p;
     void p2p.join();
@@ -55,7 +69,7 @@ export function useP2PRoom(options: UseP2PRoomOptions = {}): P2PRoomHandle {
       roomRef.current = null;
       p2p.close();
     };
-  }, [room, selfId, name, relay]);
+  }, [room, selfId, name, relay, ticket, enabled, onRejected]);
 
   const broadcast = useCallback((data: unknown) => roomRef.current?.broadcast(data), []);
   const send = useCallback(
@@ -72,5 +86,5 @@ export function useP2PRoom(options: UseP2PRoomOptions = {}): P2PRoomHandle {
     [],
   );
 
-  return { selfId, room, peers, joined, broadcast, send, onMessage };
+  return { selfId, room, peers, joined, rejected, broadcast, send, onMessage };
 }

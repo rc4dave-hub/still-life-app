@@ -34,6 +34,7 @@ import {
   type RemoteTrack,
 } from "@/game/predict";
 import { applyLocomotion, applyStandIns, createMatch, planRoster, step, toBody, toSnap, type Actor, type Sim } from "@/game/sim";
+import { applyKick, canKick, checkJoinPassword, cleanPassword, JOIN_ERRORS } from "@/game/access";
 import {
   cleanName,
   formatClock,
@@ -140,6 +141,10 @@ interface LoopState {
   sawHost: boolean;
   hostGoneFor: number;
   hostName: string;
+  privateGame: boolean;
+  password: string;
+  kicked: Set<string>;
+  admitted: Set<string>;
   broadcast: (data: unknown) => void;
   send: (data: unknown, peerId?: string) => void;
 }
@@ -351,6 +356,8 @@ export function Session({
   name,
   initialSettings,
   signalRelay,
+  password: joinPassword,
+  ticket,
   onLeave,
 }: {
   role: "host" | "client";
@@ -358,10 +365,12 @@ export function Session({
   name: string;
   initialSettings: Settings;
   signalRelay?: string;
-  onLeave: () => void;
+  password?: string;
+  ticket?: string;
+  onLeave: (reason?: string) => void;
 }) {
   const touch = prefersTouch();
-  const p2p = useP2PRoom({ room: roomId(code), name, signalRelay });
+  const p2p = useP2PRoom({ room: roomId(code), name, signalRelay, ticket });
   const [settings, setSettings] = useState(initialSettings);
   const [displayName, setDisplayName] = useState(name);
   const [seats, setSeats] = useState<Seat[]>([{ id: p2p.selfId, name, hunter: true }]);
@@ -371,6 +380,10 @@ export function Session({
   const [hostLeft, setHostLeft] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [muted, setMutedUi] = useState(false);
+  const [privateGame, setPrivateGame] = useState(false);
+  const [hostPassword, setHostPassword] = useState("");
+  const [kickMode, setKickMode] = useState(false);
+  const [removed, setRemoved] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lightRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef<LoopState | null>(null);
@@ -423,6 +436,10 @@ export function Session({
       sawHost: false,
       hostGoneFor: 0,
       hostName: name,
+      privateGame: false,
+      password: "",
+      kicked: new Set(),
+      admitted: new Set(role === "host" ? [p2p.selfId] : []),
       broadcast: () => {},
       send: () => {},
     };
@@ -437,6 +454,8 @@ export function Session({
   loop.broadcast = p2p.broadcast;
   loop.send = p2p.send;
   loop.hostName = cleanName(displayName);
+  loop.privateGame = privateGame;
+  loop.password = hostPassword;
   if (role === "host") loop.hostId = p2p.selfId;
 
   useEffect(() => {
@@ -479,9 +498,15 @@ export function Session({
   }, [loop]);
 
   useEffect(() => {
-    if (role !== "client" || !p2p.joined) return;
-    p2p.send({ t: "hello", name });
-  }, [role, p2p.joined, p2p.send, name]);
+    if (role !== "client" || !p2p.joined || removed) return;
+    const hello = () => p2p.send({ t: "hello", name, password: joinPassword });
+    hello();
+    const id = window.setInterval(() => {
+      if (clientLobby?.seats.some((s) => s.id === p2p.selfId)) return;
+      hello();
+    }, 700);
+    return () => window.clearInterval(id);
+  }, [role, p2p.joined, p2p.send, p2p.selfId, name, joinPassword, removed, clientLobby]);
 
   useEffect(
     () =>
@@ -489,6 +514,20 @@ export function Session({
         const msg = asMsg(data);
         if (!msg) return;
         if (msg.t === "hello" && role === "host" && loop.phase === "lobby") {
+          if (loop.kicked.has(from)) {
+            p2p.send({ t: "kicked", reason: JOIN_ERRORS.kicked }, from);
+            return;
+          }
+          const gate = checkJoinPassword({
+            private: loop.privateGame,
+            expected: loop.password,
+            given: msg.password,
+          });
+          if (!gate.ok) {
+            p2p.send({ t: "deny", reason: gate.error }, from);
+            return;
+          }
+          loop.admitted.add(from);
           setSeats((prev) => {
             const humans = prev.filter((s) => !s.bot);
             const existing = humans.some((s) => s.id === from);
@@ -504,7 +543,15 @@ export function Session({
         }
         if (msg.t === "lobby" && role === "client") {
           loop.hostId = msg.lobby.hostId;
-          setClientLobby(msg.lobby);
+          setClientLobby((prev) => {
+            if (prev?.seats.some((s) => s.id === loop.selfId) && !msg.lobby.seats.some((s) => s.id === loop.selfId)) {
+              setRemoved(JOIN_ERRORS.kicked);
+            }
+            return msg.lobby;
+          });
+        }
+        if ((msg.t === "deny" || msg.t === "kicked") && role === "client") {
+          setRemoved(msg.reason);
         }
         if (msg.t === "reset" && role === "client") {
           loop.snap = null;
@@ -567,18 +614,20 @@ export function Session({
           }
         }
       }),
-    [p2p.onMessage, role, loop],
+    [p2p.onMessage, p2p.send, role, loop],
   );
 
   useEffect(() => {
     if (role !== "host" || phase !== "lobby") return;
     setSeats((prev) => {
       const live = new Set([p2p.selfId, ...p2p.peers.map((p) => p.id)]);
-      let humans = prev.filter((s) => !s.bot && live.has(s.id));
+      let humans = prev.filter((s) => !s.bot && live.has(s.id) && !loop.kicked.has(s.id));
       if (!humans.some((s) => s.id === p2p.selfId)) {
         humans = [{ id: p2p.selfId, name, hunter: true }, ...humans];
       }
       for (const peer of p2p.peers) {
+        if (loop.kicked.has(peer.id)) continue;
+        if (loop.privateGame && !loop.admitted.has(peer.id)) continue;
         if (!humans.some((s) => s.id === peer.id) && humans.length < MAX_PLAYERS) {
           humans = [...humans, { id: peer.id, name: cleanName(peer.name || "Player"), hunter: false }];
         }
@@ -591,7 +640,7 @@ export function Session({
       loop.seats = next;
       return next;
     });
-  }, [p2p.peers, p2p.selfId, phase, role, name, loop]);
+  }, [p2p.peers, p2p.selfId, phase, role, name, loop, privateGame]);
 
   useEffect(() => {
     if (role !== "host" || phase === "lobby") return;
@@ -629,6 +678,8 @@ export function Session({
           area: loop.settings.area,
           players: Math.max(1, loop.seats.length),
           maxPlayers: loop.settings.fill ? loop.settings.hunters + loop.settings.props : Math.max(2, plan.roster.length || MAX_PLAYERS),
+          private: loop.privateGame,
+          password: loop.privateGame ? cleanPassword(loop.password) : "",
         }),
       }).catch(() => {});
       const lobby: LobbyView = {
@@ -639,6 +690,7 @@ export function Session({
         roster: plan.roster,
         canStart: plan.ok,
         reason: plan.reason,
+        private: loop.privateGame,
       };
       p2p.send({ t: "lobby", lobby });
     };
@@ -1010,6 +1062,7 @@ export function Session({
       roster: plan.roster,
       canStart: plan.ok,
       reason: plan.reason,
+      private: loop.privateGame,
     };
     p2p.send({ t: "lobby", lobby });
   }
@@ -1043,6 +1096,21 @@ export function Session({
     loop.seats = next;
     setSeats(next);
     publishLobby();
+  }
+
+  function kickPlayer(id: string) {
+    if (role !== "host") return;
+    if (!canKick({ actorId: p2p.selfId, hostId: p2p.selfId, targetId: id, seats: loop.seats })) return;
+    loop.kicked.add(id);
+    loop.admitted.delete(id);
+    loop.inputs.delete(id);
+    loop.buffers.delete(id);
+    const next = applyStandIns(applyKick(loop.seats, id), loop.settings);
+    loop.seats = next;
+    setSeats(next);
+    p2p.send({ t: "kicked", reason: JOIN_ERRORS.kicked }, id);
+    publishLobby();
+    setKickMode(false);
   }
 
   function startMatch() {
@@ -1136,6 +1204,7 @@ export function Session({
           roster: plan.roster,
           canStart: plan.ok,
           reason: plan.reason,
+          private: privateGame,
         }
       : clientLobby;
 
@@ -1409,7 +1478,7 @@ export function Session({
         <div className="floor-grid absolute inset-0 overflow-y-auto">
           <div className="mx-auto flex min-h-full w-full max-w-md flex-col gap-5 px-5 py-6">
             <div className="flex items-center justify-between">
-              <button type="button" onClick={onLeave} className="text-sm text-muted">
+              <button type="button" onClick={() => onLeave()} className="text-sm text-muted">
                 Leave
               </button>
               <div className="text-xs tracking-widest text-amber uppercase">{role === "host" ? "Broadcasting" : "Joining"}</div>
@@ -1514,16 +1583,73 @@ export function Session({
                 >
                   {settings.fill ? "Remove stand-ins" : "Fill with stand-ins"}
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={privateGame}
+                  onClick={() => {
+                    const next = !privateGame;
+                    setPrivateGame(next);
+                    loop.privateGame = next;
+                    if (!next) {
+                      setHostPassword("");
+                      loop.password = "";
+                    }
+                    publishLobby();
+                  }}
+                  className={`h-12 rounded-full font-medium ${privateGame ? "bg-amber text-amber-ink" : "border border-line"}`}
+                >
+                  {privateGame ? "Private game on" : "Make game private"}
+                </button>
+                {privateGame && (
+                  <label className="grid gap-2 text-sm">
+                    <span className="font-medium">Game password</span>
+                    <input
+                      type="text"
+                      value={hostPassword}
+                      maxLength={32}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setHostPassword(next);
+                        loop.password = next;
+                      }}
+                      className="h-12 rounded-xl border border-line bg-surface-2 px-4"
+                    />
+                    <span className="text-muted">Joiners need this password. WASD, space, and arrows type here as usual.</span>
+                  </label>
+                )}
               </div>
             )}
-            <div>
+            {role === "client" && lobby?.private && (
+              <p className="text-sm text-muted">This lobby is private.</p>
+            )}
+            <div className="flex items-start gap-2">
+              {role === "host" && (
+                <button
+                  type="button"
+                  aria-pressed={kickMode}
+                  onClick={() => setKickMode((on) => !on)}
+                  className={`mt-6 h-11 shrink-0 rounded-full px-3 text-xs font-semibold tracking-wide uppercase ${kickMode ? "bg-clay text-white" : "border border-line text-fg"}`}
+                >
+                  Kick
+                </button>
+              )}
+              <div className="min-w-0 flex-1">
               <div className="mb-2 text-xs tracking-widest text-muted uppercase">This round</div>
               <ul className="grid gap-2">
-                {(lobby?.roster ?? []).map((r) => (
-                  <li key={r.id} className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2">
+                {(lobby?.roster ?? []).map((r) => {
+                  const kickable = role === "host" && kickMode && canKick({ actorId: p2p.selfId, hostId: p2p.selfId, targetId: r.id, seats });
+                  return (
+                  <li key={r.id} className={`flex items-center gap-2 rounded-2xl border bg-surface px-3 py-2 ${kickable ? "border-clay" : "border-line"}`}>
                     <div className="min-w-0 flex-1">
                       {role === "host" ? (
-                        <button type="button" onClick={() => toggleHunter(r.id)} className="w-full text-left">
+                        <button
+                          type="button"
+                          onClick={() => (kickable ? kickPlayer(r.id) : toggleHunter(r.id))}
+                          className="w-full text-left"
+                        >
                           <span className={`block truncate ${r.bot ? "text-muted" : ""}`}>
                             {r.name}
                             {r.bot ? " · stand-in" : ""}
@@ -1541,6 +1667,15 @@ export function Session({
                       )}
                     </div>
                     {role === "host" ? (
+                      kickable ? (
+                        <button
+                          type="button"
+                          onClick={() => kickPlayer(r.id)}
+                          className="h-11 shrink-0 rounded-full bg-clay px-3 text-xs font-semibold tracking-wide text-white uppercase"
+                        >
+                          Kick
+                        </button>
+                      ) : (
                       <button
                         type="button"
                         aria-pressed={r.handicap}
@@ -1549,16 +1684,19 @@ export function Session({
                       >
                         {r.handicap ? "Handicap on" : "Handicap off"}
                       </button>
+                      )
                     ) : (
                       <span className={`shrink-0 text-xs tracking-widest uppercase ${r.handicap ? "text-clay" : "text-muted"}`}>
                         {r.handicap ? "Handicap" : "No handicap"}
                       </span>
                     )}
                   </li>
-                ))}
+                  );
+                })}
                 {role === "client" && !lobby && <li className="text-sm text-muted">Waiting for the host…</li>}
               </ul>
-              {role === "host" && <p className="mt-2 text-sm text-muted">Tap a name, including a stand-in, to hand them the light. Handicap gives that player a red light on their own screen, only while they are the hunter. It blinks slowly until a prop is close, then faster.</p>}
+              {role === "host" && <p className="mt-2 text-sm text-muted">{kickMode ? "Tap a joined player to remove them from the game." : "Tap a name, including a stand-in, to hand them the light. Handicap gives that player a red light on their own screen, only while they are the hunter. It blinks slowly until a prop is close, then faster."}</p>}
+              </div>
             </div>
             {role === "host" && (
               <button
@@ -1583,7 +1721,7 @@ export function Session({
               <button type="button" onClick={() => setConfirmLeave(false)} className="h-12 rounded-full border border-line">
                 Stay
               </button>
-              <button type="button" onClick={onLeave} className="h-12 rounded-full bg-amber font-semibold text-amber-ink">
+              <button type="button" onClick={() => onLeave()} className="h-12 rounded-full bg-amber font-semibold text-amber-ink">
                 Leave
               </button>
             </div>
@@ -1595,7 +1733,23 @@ export function Session({
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 px-6 text-center">
           <div>
             <h2 className="font-display text-4xl">The host left</h2>
-            <button type="button" onClick={onLeave} className="mt-4 h-12 rounded-full bg-amber px-6 font-semibold text-amber-ink">
+            <button type="button" onClick={() => onLeave()} className="mt-4 h-12 rounded-full bg-amber px-6 font-semibold text-amber-ink">
+              Back home
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(removed || p2p.rejected) && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 px-6 text-center">
+          <div>
+            <h2 className="font-display text-4xl">{removed === JOIN_ERRORS.kicked ? "Removed" : "Can’t join"}</h2>
+            <p className="mt-3 text-sm text-muted">{removed ?? p2p.rejected}</p>
+            <button
+              type="button"
+              onClick={() => onLeave(removed ?? p2p.rejected ?? undefined)}
+              className="mt-4 h-12 rounded-full bg-amber px-6 font-semibold text-amber-ink"
+            >
               Back home
             </button>
           </div>
