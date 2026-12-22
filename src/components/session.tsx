@@ -43,7 +43,8 @@ import {
   MAX_PLAYERS,
   areaSpan,
   disguiseMultiplier,
-  DROP_STILL_SECONDS,
+  dropStillLabel,
+  dropStillLeft,
   roomId,
   SCORE_OPTIONS,
   AREAS,
@@ -1016,6 +1017,12 @@ export function Session({
       }
 
       hudAcc += dt;
+      const dropSelf = s.sim
+        ? s.sim.actors.find((a) => a.id === s.selfId)
+        : s.snap?.players.find((p) => p.id === s.selfId);
+      // Tenths need a faster HUD tick than the usual 10 Hz readout, on host
+      // play and on joining clients that only see snapshot still time.
+      const hudEvery = dropStillLeft(dropSelf ?? null) > 0 ? 0.05 : 0.1;
       if (import.meta.env.DEV && s.sim) {
         const sim = s.sim;
         const dbg = window as unknown as {
@@ -1039,7 +1046,7 @@ export function Session({
           if (sim.phase === "vote") sim.voteLeft = 0.02;
         };
       }
-      if (hudAcc >= 0.1 && mounted) {
+      if (hudAcc >= hudEvery && mounted) {
         hudAcc = 0;
         setHud(buildHud(s));
       }
@@ -1386,7 +1393,7 @@ export function Session({
           <TouchButton
             disabled={hud.action.mode === "none" || dropWait > 0}
             onPress={doAction}
-            className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink disabled:opacity-40"
+            className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink tabular-nums disabled:opacity-40"
           >
             {dropWait > 0 ? dropStillLabel(dropWait) : hud.action.label}
           </TouchButton>
@@ -1765,18 +1772,6 @@ export function Session({
 /** Same readout as the phone button. Desktop hides that button, so it needs its own. */
 function catchStillLabel(pulse: number): string {
   return pulse > 0 ? `${Math.ceil(pulse)}s` : "Catch still";
-}
-
-/** Seconds still left before a disguised prop can drop. Zero once the wait is done. */
-function dropStillLeft(self: SnapPlayer | null): number {
-  if (!self?.kind) return 0;
-  if (self.stillFor + 1e-6 >= DROP_STILL_SECONDS) return 0;
-  return Math.max(0, DROP_STILL_SECONDS - self.stillFor);
-}
-
-/** Same countdown formatting as Catch still. */
-function dropStillLabel(stillLeft: number): string {
-  return `${Math.ceil(stillLeft)}s`;
 }
 
 function TouchButton({
