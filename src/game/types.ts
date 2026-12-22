@@ -191,6 +191,8 @@ export interface SnapPlayer {
   score: number;
   hunted: number;
   pulse: number;
+  /** Seconds spent still while disguised. Dropping needs `DROP_STILL_SECONDS`. */
+  stillFor: number;
   handicap: boolean;
 }
 

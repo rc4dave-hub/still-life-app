@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { FIXED_DT } from "./predict.ts";
 import { blockedAt, nearestObject } from "./map.ts";
-import { createMatch, planRoster, step, type Actor, type Sim } from "./sim.ts";
+import { createMatch, planRoster, step, toSnap, type Actor, type Sim } from "./sim.ts";
 import { DROP_STILL_SECONDS, MOVE_SPEED, PLAYER_R, ZERO_STICK, type Settings, type Stick } from "./types.ts";
 
 const SETTINGS: Settings = { hunters: 1, props: 1, scoreLimit: 3200, fill: false, area: "warehouse" };
@@ -96,5 +96,24 @@ describe("drop disguise still delay", () => {
     standStill(sim, prop, DROP_STILL_SECONDS);
     tick(sim, prop.id, { drop: true });
     assert.equal(prop.kind, null);
+  });
+
+  it("puts still time on the snapshot so joining players can count down the drop wait", () => {
+    const { sim, prop } = match();
+    disguise(sim, prop);
+    const opening = toSnap(sim).players.find((p) => p.id === prop.id);
+    assert.ok(opening);
+    assert.ok(opening.stillFor < DROP_STILL_SECONDS);
+
+    standStill(sim, prop, 0.2);
+    const waiting = toSnap(sim).players.find((p) => p.id === prop.id);
+    assert.ok(waiting);
+    assert.ok(waiting.stillFor > 0);
+    assert.ok(waiting.stillFor < DROP_STILL_SECONDS);
+
+    tick(sim, prop.id, { mx: 1 });
+    const moving = toSnap(sim).players.find((p) => p.id === prop.id);
+    assert.ok(moving);
+    assert.equal(moving.stillFor, 0);
   });
 });
