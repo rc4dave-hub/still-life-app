@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { blockedAt, nearestObject } from "./map.ts";
+import { FIXED_DT } from "./predict.ts";
+import { createMatch, step, type Sim } from "./sim.ts";
+import { DROP_STILL_SECONDS, MOVE_SPEED, PLAYER_R, ZERO_STICK, type Settings, type Stick } from "./types.ts";
+
+const SETTINGS: Settings = {
+  hunters: 1,
+  props: 1,
+  scoreLimit: 1200,
+  fill: false,
+  area: "warehouse",
+};
+
+function match(): Sim {
+  return createMatch(
+    [
+      { id: "h", name: "H", bot: false, role: "hunter", handicap: false },
+      { id: "p", name: "P", bot: false, role: "prop", handicap: false },
+    ],
+    7,
+    SETTINGS,
+  );
+}
+
+function stick(over: Partial<Stick> = {}): Stick {
+  return { ...ZERO_STICK, ...over };
+}
+
+function tick(sim: Sim, prop: Partial<Stick> = {}) {
+  step(
+    sim,
+    new Map([
+      ["h", stick()],
+      ["p", stick(prop)],
+    ]),
+    FIXED_DT,
+  );
+}
+
+function standByFurniture(sim: Sim) {
+  const prop = sim.actors.find((a) => a.id === "p")!;
+  const hunter = sim.actors.find((a) => a.id === "h")!;
+  hunter.x = 80;
+  hunter.y = 80;
+  for (const obj of sim.map.objects) {
+    const spots = [
+      { x: obj.x, y: obj.y + obj.h / 2 + 16 },
+      { x: obj.x, y: obj.y - obj.h / 2 - 16 },
+      { x: obj.x + obj.w / 2 + 16, y: obj.y },
+      { x: obj.x - obj.w / 2 - 16, y: obj.y },
+    ];
+    for (const spot of spots) {
+      prop.x = spot.x;
+      prop.y = spot.y;
+      if (nearestObject(sim.map, prop.x, prop.y) && !blockedAt(sim.map, prop.x, prop.y, PLAYER_R)) return prop;
+    }
+  }
+  throw new Error("no furniture stand");
+}
+
+function disguise(sim: Sim) {
+  const prop = standByFurniture(sim);
+  tick(sim, { disguise: true });
+  assert.ok(prop.kind, "prop should take a disguise");
+  return prop;
+}
+
+function walk(sim: Sim) {
+  const prop = sim.actors.find((a) => a.id === "p")!;
+  const dirs: Partial<Stick>[] = [{ mx: 1 }, { mx: -1 }, { my: 1 }, { my: -1 }];
+  for (const dir of dirs) {
+    const x = prop.x;
+    const y = prop.y;
+    tick(sim, dir);
+    if (Math.hypot(prop.vx, prop.vy) > MOVE_SPEED) return dir;
+    prop.x = x;
+    prop.y = y;
+    prop.vx = 0;
+    prop.vy = 0;
+  }
+  throw new Error("prop could not walk");
+}
+
+function holdStill(sim: Sim, ticks: number) {
+  for (let i = 0; i < ticks; i += 1) tick(sim);
+}
+
+describe("drop disguise still delay", () => {
+  it("ignores a drop while the disguised prop is moving", () => {
+    const sim = match();
+    const prop = disguise(sim);
+    const dir = walk(sim);
+    tick(sim, { ...dir, drop: true });
+    assert.ok(prop.kind);
+  });
+
+  it("ignores a drop before the prop has been still for half a second", () => {
+    const sim = match();
+    const prop = disguise(sim);
+    walk(sim);
+    holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT) - 2);
+    tick(sim, { drop: true });
+    assert.ok(prop.kind);
+  });
+
+  it("drops the disguise after the prop has been still for half a second", () => {
+    const sim = match();
+    const prop = disguise(sim);
+    walk(sim);
+    holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT));
+    tick(sim, { drop: true });
+    assert.equal(prop.kind, null);
+  });
+
+  it("resets the still timer when the disguised prop starts moving again", () => {
+    const sim = match();
+    const prop = disguise(sim);
+    holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT));
+    walk(sim);
+    tick(sim, { drop: true });
+    assert.ok(prop.kind);
+    holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT));
+    tick(sim, { drop: true });
+    assert.equal(prop.kind, null);
+  });
+});
