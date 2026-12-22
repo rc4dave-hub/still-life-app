@@ -40,7 +40,8 @@ import {
   MAX_PLAYERS,
   areaSpan,
   disguiseMultiplier,
-  DROP_STILL_SECONDS,
+  dropStillLabel,
+  dropStillLeft,
   roomId,
   SCORE_OPTIONS,
   AREAS,
@@ -941,6 +942,12 @@ export function Session({
       }
 
       hudAcc += dt;
+      const dropSelf = s.sim
+        ? s.sim.actors.find((a) => a.id === s.selfId)
+        : s.snap?.players.find((p) => p.id === s.selfId);
+      // Tenths need a faster HUD tick than the usual 10 Hz readout, on host
+      // play and on joining clients that only see snapshot still time.
+      const hudEvery = dropStillLeft(dropSelf ?? null) > 0 ? 0.05 : 0.1;
       if (import.meta.env.DEV && s.sim) {
         const sim = s.sim;
         const dbg = window as unknown as {
@@ -964,7 +971,7 @@ export function Session({
           if (sim.phase === "vote") sim.voteLeft = 0.02;
         };
       }
-      if (hudAcc >= 0.1 && mounted) {
+      if (hudAcc >= hudEvery && mounted) {
         hudAcc = 0;
         setHud(buildHud(s));
       }
@@ -1294,7 +1301,9 @@ export function Session({
             onPress={doAction}
             className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink tabular-nums disabled:opacity-40"
           >
-            {dropStillLabel(hud.action.label, dropStillWait(selfHud, hud.action.mode))}
+            {dropStillWait(selfHud, hud.action.mode) > 0
+              ? dropStillLabel(dropStillWait(selfHud, hud.action.mode))
+              : hud.action.label}
           </TouchButton>
         </div>
       )}
@@ -1590,13 +1599,8 @@ function catchStillLabel(pulse: number): string {
 
 /** Seconds left before a disguised prop can drop. Zero when the wait is done or drop is not the action. */
 function dropStillWait(self: SnapPlayer | null, mode: Hud["action"]["mode"]): number {
-  if (!self?.kind || mode !== "drop") return 0;
-  return Math.max(0, DROP_STILL_SECONDS - (self.stillFor ?? 0));
-}
-
-/** Same countdown style as Catch still: dim the control and show remaining whole seconds. */
-function dropStillLabel(label: string, wait: number): string {
-  return wait > 0 ? `${Math.ceil(wait)}s` : label;
+  if (mode !== "drop") return 0;
+  return dropStillLeft(self);
 }
 
 function TouchButton({

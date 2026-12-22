@@ -3,7 +3,16 @@ import { describe, it } from "node:test";
 import { blockedAt, nearestObject } from "./map.ts";
 import { FIXED_DT } from "./predict.ts";
 import { createMatch, step, toSnap, type Sim } from "./sim.ts";
-import { DROP_STILL_SECONDS, MOVE_SPEED, PLAYER_R, ZERO_STICK, type Settings, type Stick } from "./types.ts";
+import {
+  DROP_STILL_SECONDS,
+  MOVE_SPEED,
+  PLAYER_R,
+  ZERO_STICK,
+  dropStillLabel,
+  dropStillLeft,
+  type Settings,
+  type Stick,
+} from "./types.ts";
 
 const SETTINGS: Settings = {
   hunters: 1,
@@ -135,5 +144,25 @@ describe("drop disguise still delay", () => {
     holdStill(sim, Math.round(DROP_STILL_SECONDS / FIXED_DT));
     const ready = toSnap(sim).players.find((p) => p.id === "p")!;
     assert.ok(ready.stillFor >= DROP_STILL_SECONDS);
+  });
+
+  it("counts the drop wait down in tenths from half a second", () => {
+    const sim = match();
+    disguise(sim);
+    const opening = toSnap(sim).players.find((p) => p.id === "p") ?? null;
+    assert.equal(dropStillLabel(dropStillLeft(opening)), "0.5s");
+
+    const seen = [dropStillLabel(dropStillLeft(opening))];
+    for (let i = 0; i < Math.round(DROP_STILL_SECONDS / FIXED_DT); i += 1) {
+      tick(sim);
+      const self = toSnap(sim).players.find((p) => p.id === "p") ?? null;
+      const left = dropStillLeft(self);
+      if (left <= 0) break;
+      const label = dropStillLabel(left);
+      if (label !== seen[seen.length - 1]) seen.push(label);
+    }
+    assert.deepEqual(seen, ["0.5s", "0.4s", "0.3s", "0.2s", "0.1s"]);
+    const ready = toSnap(sim).players.find((p) => p.id === "p") ?? null;
+    assert.equal(dropStillLeft(ready), 0);
   });
 });
