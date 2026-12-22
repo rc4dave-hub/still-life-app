@@ -1,5 +1,5 @@
-import { blockedAt, distToAabb, distToFootprint, findSpawn, footprint, generateMap, hallOf, moveBody, nearestObject, pulseCircleTouches, type Body } from "./map";
-import { hash01, mulberry32 } from "./rng";
+import { blockedAt, distToAabb, distToFootprint, findSpawn, footprint, generateMap, hallOf, moveBody, nearestObject, pulseCircleTouches, type Body } from "./map.ts";
+import { hash01, mulberry32 } from "./rng.ts";
 import {
   bountyFor,
   CONE_RANGE,
@@ -33,7 +33,7 @@ import {
   wrapAngle,
   ZERO_STICK,
   type ObjKind,
-} from "./types";
+} from "./types.ts";
 
 const BOT_NAMES = [
   "Shift lead",
@@ -55,6 +55,8 @@ export interface Actor {
   vx: number;
   vy: number;
   aim: number;
+  /** Radians per second the beam turned on the last step. Clients interpolate aim across the fractional tick. */
+  aimW: number;
   role: Role;
   alive: boolean;
   kind: ObjKind | null;
@@ -220,6 +222,7 @@ function placeActors(map: MapData, roster: RosterEntry[], rng: () => number): Ac
       vx: 0,
       vy: 0,
       aim: -Math.PI / 2,
+      aimW: 0,
       role: r.role,
       alive: true,
       kind: null,
@@ -525,7 +528,7 @@ function botStick(sim: Sim, actor: Actor, dt: number): Stick {
   return stick;
 }
 
-function toBody(a: Actor): Body {
+export function toBody(a: LocomotionState): Body {
   return {
     id: a.id,
     x: a.x,
@@ -539,10 +542,37 @@ function toBody(a: Actor): Body {
   };
 }
 
-function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
-  if (!actor.alive) {
-    actor.vx = 0;
-    actor.vy = 0;
+/** Fields locomotion reads and writes. `Actor` satisfies this. */
+export interface LocomotionState {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  aim: number;
+  aimW: number;
+  role: Role;
+  alive: boolean;
+  kind: ObjKind | null;
+  ow: number;
+  oh: number;
+  rot: number;
+}
+
+/**
+ * Move and aim one body for `dt` seconds. Host ticks and client prediction both
+ * call this so a replay of the same sticks reproduces the host path.
+ */
+export function applyLocomotion(
+  motion: LocomotionState,
+  stick: { mx: number; my: number; ax: number; ay: number },
+  dt: number,
+  map: MapData,
+  bodies: Body[],
+): void {
+  if (!motion.alive) {
+    motion.vx = 0;
+    motion.vy = 0;
     return;
   }
   let mx = stick.mx;
@@ -552,21 +582,27 @@ function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
     mx /= mag;
     my /= mag;
   }
-  const speed = speedFor(actor.role, Boolean(actor.kind), actor.ow, actor.oh);
-  const beforeX = actor.x;
-  const beforeY = actor.y;
-  const bodies = sim.actors.map(toBody);
-  const moved = moveBody(sim.map, toBody(actor), bodies, mx * speed * dt, my * speed * dt);
-  actor.x = moved.x;
-  actor.y = moved.y;
-  actor.vx = (actor.x - beforeX) / dt;
-  actor.vy = (actor.y - beforeY) / dt;
+  const speed = speedFor(motion.role, Boolean(motion.kind), motion.ow, motion.oh);
+  const beforeX = motion.x;
+  const beforeY = motion.y;
+  const moved = moveBody(map, toBody(motion), bodies, mx * speed * dt, my * speed * dt);
+  motion.x = moved.x;
+  motion.y = moved.y;
+  motion.vx = (motion.x - beforeX) / dt;
+  motion.vy = (motion.y - beforeY) / dt;
   const am = Math.hypot(stick.ax, stick.ay);
-  if (actor.role === "hunter") {
-    if (am > 0.2) actor.aim = slewAngle(actor.aim, Math.atan2(stick.ay, stick.ax), dt);
+  const prevAim = motion.aim;
+  if (motion.role === "hunter") {
+    if (am > 0.2) motion.aim = slewAngle(motion.aim, Math.atan2(stick.ay, stick.ax), dt);
   } else if (mag > 0.2) {
-    actor.aim = Math.atan2(my, mx);
+    motion.aim = Math.atan2(my, mx);
   }
+  motion.aimW = wrapAngle(motion.aim - prevAim) / Math.max(dt, 1e-4);
+}
+
+function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
+  applyLocomotion(actor, stick, dt, sim.map, sim.actors.map(toBody));
+  if (!actor.alive) return;
   // Turning is independent of walking. Each quarter-turn takes ROTATE_SECONDS
   // and extra presses queue instead of being dropped.
   if (stick.rotate && actor.kind) actor.turn += Math.PI / 2;
@@ -801,8 +837,8 @@ export function toSnap(sim: Sim): Snap {
     bot: a.bot,
     x: Math.round(a.x * 10) / 10,
     y: Math.round(a.y * 10) / 10,
-    vx: Math.round(a.vx),
-    vy: Math.round(a.vy),
+    vx: Math.round(a.vx * 10) / 10,
+    vy: Math.round(a.vy * 10) / 10,
     aim: Math.round(a.aim * 1000) / 1000,
     role: a.role,
     alive: a.alive,
