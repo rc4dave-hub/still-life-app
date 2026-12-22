@@ -1,6 +1,6 @@
-# Still Life HD
-
-Still Life HD is derived from [still-life-app](https://github.com/rc4dave-hub/still-life-app). It is the same online prop hunt: a Vite/TypeScript web app with Android and Electron desktop wrappers.
+# Still Life HD Online
+This version is meant to be hosted online instead of local play.
+Still Life HD Online is derived from [still-life-app](https://github.com/rc4dave-hub/still-life-app). It is the same prop hunt: a Vite/TypeScript web app with Android and Electron desktop wrappers.
 
 The picture is drawn on a 2D canvas. Floors and walls are procedural textures (wood, carpet, concrete, brick) with baked contact shadows. Each prop is painted once into a cached picture, with grain, seams, screens, and fittings, then drawn as that picture. The flashlight is a warmer beam inside the same cone. No third-party images are bundled. On devices with about 4 GB of memory or less, the canvas resolution is capped automatically. There is no graphics menu.
 
