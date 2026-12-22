@@ -52,7 +52,9 @@ public final class GameServer {
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private final Map<Long, Signal> signals = new ConcurrentHashMap<>();
     private final Map<String, Remote> remotes = new ConcurrentHashMap<>();
+    private final Map<String, Ticket> tickets = new ConcurrentHashMap<>();
     private final AtomicLong signalSeq = new AtomicLong(1);
+    private static final long TICKET_TTL_MS = 120_000;
 
     public GameServer(File root, int port) {
         this.root = root;
@@ -177,13 +179,30 @@ public final class GameServer {
         }
         String op = msg.optString("op", "");
         String code = msg.optString("code", "");
+        if ("join".equals(op)) {
+            if (!code.matches("^[a-z0-9]{4}$")) return json(400, "{\"error\":\"invalid request\"}");
+            Lobby lobby = lobbies.get(code);
+            if (lobby == null || !fresh(lobby.at, LOBBY_TTL_MS)) {
+                return json(404, "{\"error\":\"That game is no longer on the air.\",\"private\":false}");
+            }
+            String err = joinError(lobby, msg.optString("password", ""));
+            if (err != null) {
+                return json(403, new JSONObject().put("error", err).put("private", true).toString());
+            }
+            if (!lobby.priv) return json(200, "{\"ok\":true,\"private\":false}");
+            String ticket = issueTicket(code);
+            return json(200, new JSONObject().put("ok", true).put("private", true).put("ticket", ticket).toString());
+        }
         String hostId = msg.optString("hostId", "");
         if (!code.matches("^[a-z0-9]{4}$") || !hostId.matches("^[a-zA-Z0-9_-]{1,64}$")) {
             return json(400, "{\"error\":\"invalid request\"}");
         }
         if ("close".equals(op)) {
             Lobby cur = lobbies.get(code);
-            if (cur != null && cur.hostId.equals(hostId)) lobbies.remove(code);
+            if (cur != null && cur.hostId.equals(hostId)) {
+                lobbies.remove(code);
+                tickets.entrySet().removeIf(e -> e.getValue().code.equals(code));
+            }
             return json(200, "{\"ok\":true}");
         }
         if (!"beat".equals(op)) return json(400, "{\"error\":\"invalid request\"}");
@@ -204,9 +223,16 @@ public final class GameServer {
         if (!area.equals("home") && !area.equals("office") && !area.equals("industrial") && !area.equals("warehouse")) {
             area = "warehouse";
         }
-        Lobby next = new Lobby(code, hostId, hostName, hunters, props, scoreLimit, area, players, maxPlayers, System.currentTimeMillis());
+        boolean priv = msg.optBoolean("private", false);
+        String password = priv ? cleanPassword(msg.optString("password", "")) : "";
+        Lobby next = new Lobby(code, hostId, hostName, hunters, props, scoreLimit, area, players, maxPlayers, priv, password, System.currentTimeMillis());
         Lobby cur = lobbies.get(code);
-        if (cur == null || cur.hostId.equals(hostId)) lobbies.put(code, next);
+        if (cur == null || cur.hostId.equals(hostId)) {
+            if (cur != null && (cur.priv != priv || !cur.password.equals(password))) {
+                tickets.entrySet().removeIf(e -> e.getValue().code.equals(code));
+            }
+            lobbies.put(code, next);
+        }
         return json(200, "{\"ok\":true}");
     }
 
@@ -224,6 +250,14 @@ public final class GameServer {
             }
             if (!room.matches("^[a-zA-Z0-9_-]{1,64}$") || !peer.matches("^[a-zA-Z0-9_-]{1,64}$") || name.length() > 64) {
                 return json(400, "{\"error\":\"invalid query\"}");
+            }
+            String code = roomCode(room);
+            Lobby lobby = code == null ? null : lobbies.get(code);
+            boolean alreadyIn = peers.containsKey(room + "\0" + peer);
+            if (lobby != null && lobby.priv && fresh(lobby.at, LOBBY_TTL_MS) && !peer.equals(lobby.hostId) && !alreadyIn) {
+                if (!ticketOk(code, q.getOrDefault("ticket", ""))) {
+                    return json(403, "{\"error\":\"This game is private. Enter the password to join.\",\"private\":true}");
+                }
             }
             peers.put(room + "\0" + peer, new Peer(room, peer, name, System.currentTimeMillis()));
             JSONArray roster = new JSONArray();
@@ -318,7 +352,8 @@ public final class GameServer {
                     if (!fresh(lobby.at, LOBBY_TTL_MS)) continue;
                     String name = lobby.hostName.replace('\t', ' ').replace('\n', ' ');
                     String line = "SL1\t" + port + "\t" + lobby.code + "\t" + name + "\t" + lobby.hunters + "\t" + lobby.props
-                            + "\t" + lobby.scoreLimit + "\t" + lobby.area + "\t" + lobby.players + "\t" + lobby.maxPlayers;
+                            + "\t" + lobby.scoreLimit + "\t" + lobby.area + "\t" + lobby.players + "\t" + lobby.maxPlayers
+                            + "\t" + (lobby.priv ? "1" : "0");
                     byte[] data = line.getBytes(StandardCharsets.UTF_8);
                     DatagramPacket packet = new DatagramPacket(data, data.length, InetAddress.getByName("255.255.255.255"), BEACON_PORT);
                     beacon.send(packet);
@@ -336,14 +371,15 @@ public final class GameServer {
                 beacon.receive(packet);
                 String line = new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8);
                 String[] p = line.split("\t");
-                if (p.length != 10 || !"SL1".equals(p[0])) continue;
+                if ((p.length != 10 && p.length != 11) || !"SL1".equals(p[0])) continue;
                 int httpPort = Integer.parseInt(p[1]);
                 if (!p[2].matches("^[a-z0-9]{4}$")) continue;
                 InetAddress from = packet.getAddress();
                 if (isSelf(from)) continue;
                 remotes.put(from.getHostAddress() + ":" + httpPort + "/" + p[2], new Remote(
                         from, httpPort, p[2], p[3], Integer.parseInt(p[4]), Integer.parseInt(p[5]),
-                        Integer.parseInt(p[6]), p[7], Integer.parseInt(p[8]), Integer.parseInt(p[9]), System.currentTimeMillis()));
+                        Integer.parseInt(p[6]), p[7], Integer.parseInt(p[8]), Integer.parseInt(p[9]),
+                        p.length == 11 && "1".equals(p[10]), System.currentTimeMillis()));
             } catch (Exception ignored) {
             }
         }
@@ -355,6 +391,41 @@ public final class GameServer {
         peers.values().removeIf(p -> now - p.at > PEER_TTL_MS);
         signals.values().removeIf(s -> now - s.at > SIGNAL_TTL_MS);
         remotes.values().removeIf(r -> now - r.at > LOBBY_TTL_MS);
+        tickets.values().removeIf(t -> now - t.at > TICKET_TTL_MS);
+    }
+
+    private static String cleanPassword(String raw) {
+        String cleaned = raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
+        return cleaned.length() > 32 ? cleaned.substring(0, 32) : cleaned;
+    }
+
+    private static String roomCode(String room) {
+        if (room != null && room.matches("^sl-[a-z0-9]{4}$")) return room.substring(3);
+        return null;
+    }
+
+    private String issueTicket(String code) {
+        String ticket = Long.toHexString(System.nanoTime()) + Long.toHexString(signalSeq.getAndIncrement());
+        tickets.put(ticket, new Ticket(code, System.currentTimeMillis()));
+        return ticket;
+    }
+
+    private boolean ticketOk(String code, String ticket) {
+        if (ticket == null || ticket.isEmpty()) return false;
+        Ticket row = tickets.get(ticket);
+        if (row == null || !row.code.equals(code) || !fresh(row.at, TICKET_TTL_MS)) return false;
+        row.at = System.currentTimeMillis();
+        return true;
+    }
+
+    private static String joinError(Lobby lobby, String password) {
+        if (!lobby.priv) return null;
+        String expected = cleanPassword(lobby.password);
+        String given = cleanPassword(password);
+        if (expected.isEmpty()) return "This game is private, but the host has not set a password yet.";
+        if (given.isEmpty()) return "This game is private. Enter the password to join.";
+        if (!given.equals(expected)) return "That password is wrong.";
+        return null;
     }
 
     private static boolean fresh(long at, long ttl) {
@@ -451,9 +522,11 @@ public final class GameServer {
     private static final class Lobby {
         final String code, hostId, hostName, area;
         final int hunters, props, scoreLimit, players, maxPlayers;
+        final boolean priv;
+        final String password;
         final long at;
 
-        Lobby(String code, String hostId, String hostName, int hunters, int props, int scoreLimit, String area, int players, int maxPlayers, long at) {
+        Lobby(String code, String hostId, String hostName, int hunters, int props, int scoreLimit, String area, int players, int maxPlayers, boolean priv, String password, long at) {
             this.code = code;
             this.hostId = hostId;
             this.hostName = hostName;
@@ -463,6 +536,8 @@ public final class GameServer {
             this.area = area;
             this.players = players;
             this.maxPlayers = maxPlayers;
+            this.priv = priv;
+            this.password = password;
             this.at = at;
         }
 
@@ -475,7 +550,8 @@ public final class GameServer {
                     .put("scoreLimit", scoreLimit)
                     .put("area", area)
                     .put("players", players)
-                    .put("maxPlayers", maxPlayers);
+                    .put("maxPlayers", maxPlayers)
+                    .put("private", priv);
             if (origin != null) o.put("origin", origin);
             return o;
         }
@@ -486,9 +562,10 @@ public final class GameServer {
         final int httpPort;
         final String code, hostName, area;
         final int hunters, props, scoreLimit, players, maxPlayers;
+        final boolean priv;
         final long at;
 
-        Remote(InetAddress address, int httpPort, String code, String hostName, int hunters, int props, int scoreLimit, String area, int players, int maxPlayers, long at) {
+        Remote(InetAddress address, int httpPort, String code, String hostName, int hunters, int props, int scoreLimit, String area, int players, int maxPlayers, boolean priv, long at) {
             this.address = address;
             this.httpPort = httpPort;
             this.code = code;
@@ -499,6 +576,7 @@ public final class GameServer {
             this.area = area;
             this.players = players;
             this.maxPlayers = maxPlayers;
+            this.priv = priv;
             this.at = at;
         }
 
@@ -512,7 +590,18 @@ public final class GameServer {
                     .put("area", area)
                     .put("players", players)
                     .put("maxPlayers", maxPlayers)
+                    .put("private", priv)
                     .put("origin", "http://" + address.getHostAddress() + ":" + httpPort);
+        }
+    }
+
+    private static final class Ticket {
+        final String code;
+        long at;
+
+        Ticket(String code, long at) {
+            this.code = code;
+            this.at = at;
         }
     }
 

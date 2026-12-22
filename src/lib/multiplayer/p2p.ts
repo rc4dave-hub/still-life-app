@@ -47,6 +47,8 @@ export interface P2PRoomOptions {
   name?: string;
   /** When set, /api/rtc is relayed by the local server to this host origin. */
   signalRelay?: string;
+  /** Join ticket issued after a private-game password check. */
+  ticket?: string;
   /** Defaults to VITE_STUN_URLS (comma-separated) or Google public STUN. */
   iceServers?: RTCIceServer[];
   onPeersChanged?: (peers: PeerInfo[]) => void;
@@ -54,6 +56,8 @@ export interface P2PRoomOptions {
   onMessage?: (from: string, data: unknown, channel: "state" | "reliable") => void;
   /** Fires once, on the first successful signaling poll (registration). */
   onConnected?: () => void;
+  /** Fires when signaling refuses the join, such as a private-game password miss. */
+  onRejected?: (reason: string) => void;
 }
 
 interface PeerSlot {
@@ -201,8 +205,21 @@ export class P2PRoom {
       name: this.opts.name ?? "",
       since: String(this.cursor),
     });
+    if (this.opts.ticket) params.set("ticket", this.opts.ticket);
     const res = await fetch(this.rtcPath(params));
     if (this.closed) return;
+    if (res.status === 403) {
+      let reason = "This game is private. Enter the password to join.";
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) reason = body.error;
+      } catch {
+        /* keep the default private-game message */
+      }
+      this.opts.onRejected?.(reason);
+      this.close();
+      return;
+    }
     if (!res.ok) throw new Error(`signaling poll failed: ${res.status}`);
     const body = (await res.json()) as RtcPollResponse;
     if (this.closed) return;

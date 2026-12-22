@@ -16,7 +16,9 @@ const lobbies = new Map();
 const peers = new Map();
 const signals = new Map();
 const remotes = new Map();
+const tickets = new Map();
 let signalSeq = 1;
+const TICKET_TTL = 120_000;
 
 function now() {
   return Date.now();
@@ -85,6 +87,7 @@ function prune() {
   for (const [k, v] of peers) if (t - v.at > PEER_TTL) peers.delete(k);
   for (const [k, v] of signals) if (t - v.at > SIGNAL_TTL) signals.delete(k);
   for (const [k, v] of remotes) if (t - v.at > LOBBY_TTL) remotes.delete(k);
+  for (const [k, v] of tickets) if (t - v.at > TICKET_TTL) tickets.delete(k);
 }
 
 function lobbyJson(lobby, origin) {
@@ -97,9 +100,45 @@ function lobbyJson(lobby, origin) {
     area: lobby.area,
     players: lobby.players,
     maxPlayers: lobby.maxPlayers,
+    private: Boolean(lobby.private),
   };
   if (origin) row.origin = origin;
   return row;
+}
+
+function cleanPassword(raw) {
+  return String(raw || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 32);
+}
+
+function roomCode(room) {
+  const match = /^sl-([a-z0-9]{4})$/.exec(room);
+  return match ? match[1] : null;
+}
+
+function issueTicket(code) {
+  const ticket = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  tickets.set(ticket, { code, at: now() });
+  return ticket;
+}
+
+function ticketOk(code, ticket) {
+  const row = tickets.get(ticket);
+  if (!row || row.code !== code || !fresh(row.at, TICKET_TTL)) return false;
+  row.at = now();
+  return true;
+}
+
+function joinError(lobby, password) {
+  if (!lobby.private) return null;
+  const expected = cleanPassword(lobby.password);
+  const given = cleanPassword(password);
+  if (!expected) return "This game is private, but the host has not set a password yet.";
+  if (!given) return "This game is private. Enter the password to join.";
+  if (given !== expected) return "That password is wrong.";
+  return null;
 }
 
 function validCode(code) {
@@ -130,11 +169,23 @@ function handleLobby(method, raw) {
     return { status: 400, body: { error: "invalid JSON" } };
   }
   const code = String(msg.code || "");
+  if (msg.op === "join") {
+    if (!validCode(code)) return { status: 400, body: { error: "invalid request" } };
+    const lobby = lobbies.get(code);
+    if (!lobby || !fresh(lobby.at, LOBBY_TTL)) return { status: 404, body: { error: "That game is no longer on the air.", private: false } };
+    const err = joinError(lobby, msg.password);
+    if (err) return { status: 403, body: { error: err, private: true } };
+    if (!lobby.private) return { status: 200, body: { ok: true, private: false } };
+    return { status: 200, body: { ok: true, private: true, ticket: issueTicket(code) } };
+  }
   const hostId = String(msg.hostId || "");
   if (!validCode(code) || !validId(hostId)) return { status: 400, body: { error: "invalid request" } };
   if (msg.op === "close") {
     const cur = lobbies.get(code);
-    if (cur && cur.hostId === hostId) lobbies.delete(code);
+    if (cur && cur.hostId === hostId) {
+      lobbies.delete(code);
+      for (const [ticket, row] of tickets) if (row.code === code) tickets.delete(ticket);
+    }
     return { status: 200, body: { ok: true } };
   }
   if (msg.op !== "beat") return { status: 400, body: { error: "invalid request" } };
@@ -154,8 +205,26 @@ function handleLobby(method, raw) {
   if (!hostName || hostName.length > 24) return { status: 400, body: { error: "invalid request" } };
   if (!["home", "office", "industrial", "warehouse"].includes(area)) area = "warehouse";
   const cur = lobbies.get(code);
+  const isPrivate = Boolean(msg.private);
+  const password = isPrivate ? cleanPassword(msg.password) : "";
   if (!cur || cur.hostId === hostId) {
-    lobbies.set(code, { code, hostId, hostName, hunters, props, scoreLimit, area, players, maxPlayers, at: now() });
+    if (cur && (Boolean(cur.private) !== isPrivate || cleanPassword(cur.password) !== password)) {
+      for (const [ticket, row] of tickets) if (row.code === code) tickets.delete(ticket);
+    }
+    lobbies.set(code, {
+      code,
+      hostId,
+      hostName,
+      hunters,
+      props,
+      scoreLimit,
+      area,
+      players,
+      maxPlayers,
+      private: isPrivate,
+      password,
+      at: now(),
+    });
   }
   return { status: 200, body: { ok: true } };
 }
@@ -176,6 +245,15 @@ function handleRtc(method, search, raw) {
     const name = q.get("name") || "";
     const since = Number(q.get("since") || "0") || 0;
     if (!validId(room) || !validId(peer) || name.length > 64) return { status: 400, body: { error: "invalid query" } };
+    const code = roomCode(room);
+    const lobby = code ? lobbies.get(code) : null;
+    const alreadyIn = peers.has(`${room}\0${peer}`);
+    if (lobby && lobby.private && fresh(lobby.at, LOBBY_TTL) && peer !== lobby.hostId && !alreadyIn) {
+      const ticket = q.get("ticket") || "";
+      if (!ticketOk(code, ticket)) {
+        return { status: 403, body: { error: "This game is private. Enter the password to join.", private: true } };
+      }
+    }
     peers.set(`${room}\0${peer}`, { room, id: peer, name, at: now() });
     const roster = [];
     for (const p of peers.values()) {
@@ -255,7 +333,7 @@ function readFileSafe(urlPath) {
 
 function ingestBeacon(line, address) {
   const p = line.split("\t");
-  if (p.length !== 10 || p[0] !== "SL1") return;
+  if ((p.length !== 10 && p.length !== 11) || p[0] !== "SL1") return;
   const httpPort = Number(p[1]);
   if (!validCode(p[2]) || !Number.isFinite(httpPort) || httpPort < 1 || httpPort > 65535) return;
   if (isSelf(address)) return;
@@ -270,6 +348,7 @@ function ingestBeacon(line, address) {
     area: p[7],
     players: Number(p[8]),
     maxPlayers: Number(p[9]),
+    private: p[10] === "1",
     at: now(),
   });
 }
@@ -280,7 +359,7 @@ function announce(socket) {
   for (const lobby of lobbies.values()) {
     if (!fresh(lobby.at, LOBBY_TTL)) continue;
     const name = lobby.hostName.replace(/[\t\n\r]/g, " ");
-    const line = ["SL1", preferBound, lobby.code, name, lobby.hunters, lobby.props, lobby.scoreLimit, lobby.area, lobby.players, lobby.maxPlayers].join("\t");
+    const line = ["SL1", preferBound, lobby.code, name, lobby.hunters, lobby.props, lobby.scoreLimit, lobby.area, lobby.players, lobby.maxPlayers, lobby.private ? "1" : "0"].join("\t");
     const data = Buffer.from(line);
     for (const host of targets) {
       try {
@@ -294,8 +373,8 @@ function announce(socket) {
 
 let preferBound = preferPort;
 
-function forward(origin, method, search, raw) {
-  const url = new URL(`/api/rtc${search}`, origin);
+function forward(origin, path, method, search, raw) {
+  const url = new URL(`${path}${search}`, origin);
   url.searchParams.delete("relay");
   return new Promise((resolve) => {
     const req = http.request(
@@ -324,9 +403,10 @@ function listenHttp(port) {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const raw = Buffer.concat(chunks);
-        const relay = url.pathname === "/api/rtc" ? relayOrigin(url.searchParams.get("relay")) : null;
+        const relay =
+          url.pathname === "/api/rtc" || url.pathname === "/api/lobby" ? relayOrigin(url.searchParams.get("relay")) : null;
         if (relay) {
-          const proxied = await forward(relay, req.method || "GET", url.search, raw);
+          const proxied = await forward(relay, url.pathname, req.method || "GET", url.search, raw);
           res.writeHead(proxied.status, { "content-type": proxied.type, "cache-control": "no-store" });
           res.end(proxied.raw);
           return;

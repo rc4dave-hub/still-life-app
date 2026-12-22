@@ -3,12 +3,22 @@ import { Flashlight, Radio, Users } from "lucide-react";
 import { unlockAudio } from "@/game/audio";
 import { cleanName, makeCode, type LobbyListing, type Settings } from "@/game/types";
 import { prefersTouch } from "@/game/platform";
+import { requestJoin } from "@/game/lobby-client";
 import { Session } from "./session";
 
 type Screen =
   | { id: "home" }
   | { id: "join" }
-  | { id: "session"; role: "host" | "client"; code: string; settings: Settings; relay?: string };
+  | {
+      id: "session";
+      role: "host" | "client";
+      code: string;
+      settings: Settings;
+      relay?: string;
+      password?: string;
+      ticket?: string;
+    }
+  | { id: "gate"; code: string; name: string; relay?: string; privateGame: boolean; error?: string };
 
 const DEFAULT_SETTINGS: Settings = { hunters: 1, props: 4, scoreLimit: 1200, fill: false, area: "warehouse" };
 
@@ -16,6 +26,7 @@ export function StillLife() {
   const [screen, setScreen] = useState<Screen>({ id: "home" });
   const [name, setName] = useState("Player");
   const [rules, setRules] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("still-life-name");
@@ -24,13 +35,29 @@ export function StillLife() {
     const join = q.get("join");
     if (!join || !/^[a-z0-9]{4}$/.test(join)) return;
     const named = q.get("name");
+    const cleanedName = named ? cleanName(named) : cleanName(saved || "Player");
     if (named) {
-      const cleaned = cleanName(named);
-      setName(cleaned);
-      window.localStorage.setItem("still-life-name", cleaned);
+      setName(cleanedName);
+      window.localStorage.setItem("still-life-name", cleanedName);
     }
-    setScreen({ id: "session", role: "client", code: join, settings: DEFAULT_SETTINGS });
     window.history.replaceState(null, "", window.location.pathname);
+    void requestJoin({ code: join }).then((result) => {
+      if (result.ok) {
+        setScreen({
+          id: "session",
+          role: "client",
+          code: join,
+          settings: DEFAULT_SETTINGS,
+          ticket: result.ticket,
+        });
+        return;
+      }
+      if (result.private) {
+        setScreen({ id: "gate", code: join, name: cleanedName, privateGame: true, error: result.error });
+        return;
+      }
+      setScreen({ id: "session", role: "client", code: join, settings: DEFAULT_SETTINGS });
+    });
   }, []);
 
   useEffect(() => {
@@ -55,7 +82,12 @@ export function StillLife() {
         name={cleanName(name)}
         initialSettings={screen.settings}
         signalRelay={screen.relay}
-        onLeave={() => setScreen({ id: "home" })}
+        password={screen.password}
+        ticket={screen.ticket}
+        onLeave={(reason) => {
+          if (reason) setNotice(reason);
+          setScreen({ id: "home" });
+        }}
       />
     );
   }
@@ -75,6 +107,7 @@ export function StillLife() {
             <p className="mt-4 max-w-xs text-base leading-relaxed text-muted">
               A prop hunt for the phones and computers already on your Wi-Fi. Tap Host and this device starts broadcasting.
             </p>
+            {notice && <p className="mt-3 text-sm text-clay">{notice}</p>}
             <div className="mt-auto grid gap-3 pt-10">
               <button
                 type="button"
@@ -102,25 +135,58 @@ export function StillLife() {
           </div>
         )}
 
+        {screen.id === "gate" && (
+          <PasswordGate
+            code={screen.code}
+            name={screen.name}
+            error={screen.error}
+            onBack={() => setScreen({ id: "join" })}
+            onJoin={async (password) => {
+              const result = await requestJoin({ code: screen.code, password, relay: screen.relay });
+              if (!result.ok) return result.error;
+              setScreen({
+                id: "session",
+                role: "client",
+                code: screen.code,
+                settings: DEFAULT_SETTINGS,
+                relay: screen.relay,
+                password,
+                ticket: result.ticket,
+              });
+              return null;
+            }}
+          />
+        )}
+
         {screen.id === "join" && (
           <JoinScreen
             name={name}
             onName={remember}
             onBack={() => setScreen({ id: "home" })}
-            onJoin={(game) => {
+            onJoin={async (game, password) => {
               const cleaned = remember(name);
-              if (game.origin && game.origin !== window.location.origin) {
-                if (prefersTouch()) {
-                  const url = new URL("/", game.origin);
-                  url.searchParams.set("join", game.code);
-                  url.searchParams.set("name", cleaned);
-                  window.location.assign(url.toString());
-                  return;
-                }
-                setScreen({ id: "session", role: "client", code: game.code, settings: DEFAULT_SETTINGS, relay: game.origin });
-                return;
+              if (game.origin && game.origin !== window.location.origin && prefersTouch()) {
+                const url = new URL("/", game.origin);
+                url.searchParams.set("join", game.code);
+                url.searchParams.set("name", cleaned);
+                window.location.assign(url.toString());
+                return null;
               }
-              setScreen({ id: "session", role: "client", code: game.code, settings: DEFAULT_SETTINGS });
+              const relay =
+                game.origin && game.origin !== window.location.origin ? game.origin : undefined;
+              const result = await requestJoin({ code: game.code, password, relay });
+              if (!result.ok && (game.private || result.private)) return result.error;
+              setNotice(null);
+              setScreen({
+                id: "session",
+                role: "client",
+                code: game.code,
+                settings: DEFAULT_SETTINGS,
+                relay,
+                password,
+                ticket: result.ok ? result.ticket : undefined,
+              });
+              return null;
             }}
           />
         )}
@@ -158,11 +224,14 @@ function JoinScreen({
   name: string;
   onName: (n: string) => string;
   onBack: () => void;
-  onJoin: (game: LobbyListing) => void;
+  onJoin: (game: LobbyListing, password: string) => Promise<string | null>;
 }) {
   const [games, setGames] = useState<LobbyListing[] | null>(null);
   const [error, setError] = useState(false);
   const [pending, setPending] = useState<LobbyListing | null>(null);
+  const [password, setPassword] = useState("");
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -216,12 +285,17 @@ function JoinScreen({
           <li key={`${game.origin ?? "here"}-${game.code}`}>
             <button
               type="button"
-              onClick={() => setPending(game)}
+              onClick={() => {
+                setPending(game);
+                setPassword("");
+                setJoinError(null);
+              }}
               className="flex w-full items-center justify-between rounded-2xl border border-line bg-surface px-4 py-3 text-left"
             >
               <span>
                 <span className="block font-medium">{game.hostName}</span>
                 <span className="block text-sm text-muted">
+                  {game.private ? "Private · " : ""}
                   {game.area === "home" ? "Home" : game.area === "office" ? "Office" : game.area === "industrial" ? "Industrial" : "Warehouse"} · {game.hunters} hunter{game.hunters === 1 ? "" : "s"} · {game.props} props · to {game.scoreLimit}
                 </span>
               </span>
@@ -240,7 +314,12 @@ function JoinScreen({
             onSubmit={(e) => {
               e.preventDefault();
               onName(name);
-              onJoin(pending);
+              setJoining(true);
+              setJoinError(null);
+              void onJoin(pending, password).then((err) => {
+                setJoining(false);
+                if (err) setJoinError(err);
+              });
             }}
           >
             <p className="text-xs tracking-widest text-muted uppercase">Join {pending.hostName}</p>
@@ -251,17 +330,98 @@ function JoinScreen({
               onChange={(e) => onName(e.target.value)}
               className="mt-4 h-12 w-full rounded-xl border border-line bg-bg px-4"
             />
+            {pending.private && (
+              <label className="mt-3 grid gap-2 text-sm">
+                <span className="font-medium">Password</span>
+                <input
+                  type="password"
+                  value={password}
+                  maxLength={32}
+                  autoComplete="off"
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-12 w-full rounded-xl border border-line bg-bg px-4"
+                />
+              </label>
+            )}
+            {joinError && <p className="mt-3 text-sm text-clay">{joinError}</p>}
             <div className="mt-4 grid grid-cols-2 gap-3">
-              <button type="button" onClick={() => setPending(null)} className="h-12 rounded-full border border-line">
+              <button
+                type="button"
+                onClick={() => {
+                  setPending(null);
+                  setPassword("");
+                  setJoinError(null);
+                }}
+                className="h-12 rounded-full border border-line"
+              >
                 Cancel
               </button>
-              <button type="submit" className="h-12 rounded-full bg-amber font-semibold text-amber-ink">
+              <button type="submit" disabled={joining} className="h-12 rounded-full bg-amber font-semibold text-amber-ink disabled:opacity-40">
                 Enter
               </button>
             </div>
           </form>
         </div>
       )}
+    </div>
+  );
+}
+
+function PasswordGate({
+  code,
+  name,
+  error,
+  onBack,
+  onJoin,
+}: {
+  code: string;
+  name: string;
+  error?: string;
+  onBack: () => void;
+  onJoin: (password: string) => Promise<string | null>;
+}) {
+  const [password, setPassword] = useState("");
+  const [joinError, setJoinError] = useState<string | null>(error ?? null);
+  const [joining, setJoining] = useState(false);
+
+  return (
+    <div className="flex flex-1 flex-col gap-5">
+      <button type="button" onClick={onBack} className="self-start text-sm text-muted">
+        Back
+      </button>
+      <div>
+        <p className="text-xs tracking-widest text-amber uppercase">Private game</p>
+        <h1 className="font-display text-5xl leading-none">Password</h1>
+        <p className="mt-3 text-sm leading-relaxed text-muted">
+          {name} is joining a locked lobby. Enter the password the host assigned.
+        </p>
+      </div>
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setJoining(true);
+          setJoinError(null);
+          void onJoin(password).then((err) => {
+            setJoining(false);
+            if (err) setJoinError(err);
+          });
+        }}
+      >
+        <input
+          type="password"
+          value={password}
+          maxLength={32}
+          autoComplete="off"
+          onChange={(e) => setPassword(e.target.value)}
+          className="h-12 w-full rounded-xl border border-line bg-surface px-4"
+          aria-label={`Password for game ${code}`}
+        />
+        {joinError && <p className="text-sm text-clay">{joinError}</p>}
+        <button type="submit" disabled={joining} className="h-12 rounded-full bg-amber font-semibold text-amber-ink disabled:opacity-40">
+          Enter
+        </button>
+      </form>
     </div>
   );
 }

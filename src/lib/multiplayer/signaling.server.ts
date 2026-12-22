@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { getSql, type Sql } from "@/lib/db";
+import { assertRtcJoin } from "@/lib/game/lobby.server";
 import type { PeerRow, RtcPollResponse, SignalRow } from "./p2p";
 
 const ID = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
@@ -106,15 +107,19 @@ async function handleGet(url: URL): Promise<Response> {
       peer: ID,
       name: z.string().max(64).default(""),
       since: z.coerce.number().int().min(0).default(0),
+      ticket: z.string().max(64).optional().default(""),
     })
     .safeParse({
       room: url.searchParams.get("room"),
       peer: url.searchParams.get("peer"),
       name: url.searchParams.get("name") ?? "",
       since: url.searchParams.get("since") ?? 0,
+      ticket: url.searchParams.get("ticket") ?? "",
     });
   if (!parsed.success) return json({ error: "invalid query" }, 400);
-  const { room, peer, name, since } = parsed.data;
+  const { room, peer, name, since, ticket } = parsed.data;
+  const gate = await assertRtcJoin({ room, peer, ticket: ticket || undefined });
+  if (!gate.ok) return json({ error: gate.error, private: true }, gate.status);
 
   const sql = await getSql();
   await ensureSchema(sql);
