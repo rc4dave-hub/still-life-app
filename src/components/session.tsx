@@ -40,6 +40,7 @@ import {
   MAX_PLAYERS,
   areaSpan,
   disguiseMultiplier,
+  DROP_STILL_SECONDS,
   roomId,
   SCORE_OPTIONS,
   AREAS,
@@ -1071,6 +1072,7 @@ export function Session({
     if (!map || !self) return;
     const prompt = disguisePrompt(map, self.x, self.y, self.kind, self.ow, self.oh);
     if (prompt.mode === "none") return;
+    if (prompt.mode === "drop" && dropStillWait(hud?.self ?? null, prompt.mode) > 0) return;
     if (role === "host") {
       if (prompt.mode === "drop") s.drop = true;
       else s.disguise = true;
@@ -1288,11 +1290,11 @@ export function Session({
             </TouchButton>
           )}
           <TouchButton
-            disabled={hud.action.mode === "none"}
+            disabled={hud.action.mode === "none" || dropStillWait(selfHud, hud.action.mode) > 0}
             onPress={doAction}
-            className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink disabled:opacity-40"
+            className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink tabular-nums disabled:opacity-40"
           >
-            {hud.action.label}
+            {dropStillLabel(hud.action.label, dropStillWait(selfHud, hud.action.mode))}
           </TouchButton>
         </div>
       )}
@@ -1584,6 +1586,17 @@ export function Session({
 /** Same readout as the phone button. Desktop hides that button, so it needs its own. */
 function catchStillLabel(pulse: number): string {
   return pulse > 0 ? `${Math.ceil(pulse)}s` : "Catch still";
+}
+
+/** Seconds left before a disguised prop can drop. Zero when the wait is done or drop is not the action. */
+function dropStillWait(self: SnapPlayer | null, mode: Hud["action"]["mode"]): number {
+  if (!self?.kind || mode !== "drop") return 0;
+  return Math.max(0, DROP_STILL_SECONDS - (self.stillFor ?? 0));
+}
+
+/** Same countdown style as Catch still: dim the control and show remaining whole seconds. */
+function dropStillLabel(label: string, wait: number): string {
+  return wait > 0 ? `${Math.ceil(wait)}s` : label;
 }
 
 function TouchButton({

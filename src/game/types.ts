@@ -191,6 +191,8 @@ export interface SnapPlayer {
   score: number;
   hunted: number;
   pulse: number;
+  /** Seconds spent at or below the still-speed threshold. */
+  stillFor: number;
   handicap: boolean;
 }
 
