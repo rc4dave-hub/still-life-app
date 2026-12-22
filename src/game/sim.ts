@@ -8,6 +8,7 @@ import {
   disguiseRate,
   type EndReason,
   inCone,
+  DROP_STILL_SECONDS,
   MOVE_SPEED,
   ROTATE_SECONDS,
   type MapData,
@@ -66,6 +67,8 @@ export interface Actor {
   rot: number;
   /** Radians still left in the current turn. Movement does not cancel it. */
   turn: number;
+  /** Seconds spent still while disguised. Dropping needs `DROP_STILL_SECONDS`. */
+  stillFor: number;
   score: number;
   hunted: number;
   cool: number;
@@ -231,6 +234,7 @@ function placeActors(map: MapData, roster: RosterEntry[], rng: () => number): Ac
       oh: 0,
       rot: 0,
       turn: 0,
+      stillFor: 0,
       score: 0,
       hunted: r.role === "hunter" ? 1 : 0,
       cool: 0,
@@ -292,6 +296,7 @@ function clearDisguise(actor: Actor) {
   actor.oh = 0;
   actor.rot = 0;
   actor.turn = 0;
+  actor.stillFor = 0;
 }
 
 function segmentClear(map: MapData, x0: number, y0: number, x1: number, y1: number): boolean {
@@ -614,7 +619,10 @@ function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
     actor.turn = 0;
   }
   if (stick.disguise) applyDisguise(actor, sim.map);
-  if (stick.drop) clearDisguise(actor);
+  if (actor.kind && !movingOf(actor)) actor.stillFor += dt;
+  else actor.stillFor = 0;
+  // 60 Hz ticks land a hair under 0.5 after half a second of stillness.
+  if (stick.drop && (!actor.kind || actor.stillFor + 1e-6 >= DROP_STILL_SECONDS)) clearDisguise(actor);
   if (actor.cool > 0) actor.cool -= dt;
   if (actor.pulse > 0) actor.pulse = Math.max(0, actor.pulse - dt);
 }
