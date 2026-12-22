@@ -1487,7 +1487,7 @@ export function Session({
               <h1 className="font-display text-5xl leading-none">{role === "host" ? "On the air" : "In the lobby"}</h1>
               <p className="mt-2 text-sm text-muted">
                 {role === "host"
-                  ? "This device is already broadcasting. Friends on the same Wi-Fi open Still Life HD and tap Join."
+                  ? "This lobby is open. Friends open Still Life HD and tap Join."
                   : "Stay on this screen until the host starts the round."}
               </p>
             </div>
@@ -1497,7 +1497,7 @@ export function Session({
                   ? "Just you so far"
                   : `${linked} player${linked === 1 ? "" : "s"} linked`
                 : "Finding the air…"}
-              {trouble ? " · one player couldn’t link. Same Wi-Fi helps." : ""}
+              {trouble ? " · one player couldn’t link. Check the connection and try again." : ""}
             </div>
             {role === "client" && lobby && (
               <div className="grid gap-2 rounded-3xl border border-line bg-surface p-4 text-sm">

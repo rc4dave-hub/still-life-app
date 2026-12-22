@@ -98,14 +98,14 @@ export function StillLife() {
       <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 py-8">
         {screen.id === "home" && (
           <div className="flex flex-1 flex-col">
-            <p className="text-xs font-medium tracking-widest text-amber uppercase">Local match · up to 10</p>
+            <p className="text-xs font-medium tracking-widest text-amber uppercase">Online match · up to 10</p>
             <h1 className="font-display mt-4 text-7xl leading-none">
               Still
               <br />
               Life
             </h1>
             <p className="mt-4 max-w-xs text-base leading-relaxed text-muted">
-              A prop hunt for the phones and computers already on your Wi-Fi. Tap Host and this device starts broadcasting.
+              A prop hunt for phones and computers. Tap Host to open a lobby, then friends can join online.
             </p>
             {notice && <p className="mt-3 text-sm text-clay">{notice}</p>}
             <div className="mt-auto grid gap-3 pt-10">
@@ -268,7 +268,7 @@ function JoinScreen({
           Please turn up your volume to make the game more fun
         </p>
         <p className="mt-3 text-sm leading-relaxed text-muted">
-          Looking for a host that’s broadcasting. Phones and computers on the same Wi-Fi can find each other. Tap a game to join.
+          Looking for an open lobby. Friends can find hosted games online. Tap a game to join.
         </p>
       </div>
       <div className="flex items-center gap-4">
