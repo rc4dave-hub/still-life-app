@@ -8,8 +8,8 @@ import {
   PULSE_MARK_R,
   TILE,
   type ZoneId,
-} from "./types";
-import { mulberry32 } from "./rng";
+} from "./types.ts";
+import { mulberry32 } from "./rng.ts";
 
 const ZONE_INDEX: Record<ZoneId, number> = {
   hall: 0,
