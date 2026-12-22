@@ -1,6 +1,7 @@
 # TrueNAS SCALE custom app (Apps → Discover → Install via YAML).
-# Paste this whole file. HTTPS is published on host port 8787.
-# After it starts, open https://<truenas-ip>:8787 and accept the local certificate warning.
+# Paste this whole file. Replace STILL_LIFE_HOST and CF_API_TOKEN before saving.
+# Open https://<hostname>:8787
+# Keep the Cloudflare DNS record DNS-only (grey cloud). Cloudflare's proxy does not carry visitor traffic on 8787.
 name: stilllife
 services:
   still-life:
@@ -42,10 +43,19 @@ services:
       start_period: 600s
 
   https:
-    image: caddy:2
+    image: stilllife-caddy:local
+    build:
+      dockerfile_inline: |
+        FROM caddy:2-builder AS builder
+        RUN xcaddy build --with github.com/caddy-dns/cloudflare
+        FROM caddy:2
+        COPY --from=builder /usr/bin/caddy /usr/bin/caddy
     restart: unless-stopped
     depends_on:
       - still-life
+    environment:
+      STILL_LIFE_HOST: stilllife.example.com
+      CF_API_TOKEN: replace-with-cloudflare-api-token
     ports:
       - "8787:8787"
     volumes:
@@ -54,6 +64,11 @@ services:
     configs:
       - source: still_life_caddy
         target: /etc/caddy/Caddyfile
+      - source: still_life_caddy_boot
+        target: /usr/local/bin/still-life-caddy-boot
+        mode: 0755
+    command:
+      - /usr/local/bin/still-life-caddy-boot
 
 volumes:
   still-life-data:
@@ -67,10 +82,31 @@ configs:
         skip_install_trust
       }
 
-      :8787 {
-        tls internal
-        reverse_proxy still-life:8080
+      https://{$$STILL_LIFE_HOST}:8787 {
+        tls {
+          dns cloudflare {env.CF_API_TOKEN}
+          resolvers 1.1.1.1 8.8.8.8
+          propagation_timeout 5m
+        }
+        reverse_proxy still-life:8080 {
+          header_up X-Forwarded-Proto https
+          header_up Host {host}
+        }
       }
+
+  still_life_caddy_boot:
+    content: |
+      #!/bin/sh
+      set -eu
+      if [ -z "$${STILL_LIFE_HOST:-}" ] || [ "$${STILL_LIFE_HOST}" = "stilllife.example.com" ]; then
+        echo "Set STILL_LIFE_HOST in the YAML to your Cloudflare hostname." >&2
+        exit 1
+      fi
+      if [ -z "$${CF_API_TOKEN:-}" ] || [ "$${CF_API_TOKEN}" = "replace-with-cloudflare-api-token" ]; then
+        echo "Set CF_API_TOKEN in the YAML to a Cloudflare token with Zone Read and DNS Edit." >&2
+        exit 1
+      fi
+      exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
 
   still_life_boot:
     content: |

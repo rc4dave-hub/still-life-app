@@ -16,17 +16,27 @@ npm run build    # production build
 
 The TrueNAS **Install via YAML** file is [`truenas/still-life.yaml`](truenas/still-life.yaml).
 Paste that whole file into the custom app YAML editor. It builds the `online`
-branch, serves the game over HTTPS, and publishes host port **8787**.
+branch, gets a trusted certificate through Cloudflare DNS, and publishes HTTPS.
 
-1. In TrueNAS, open **Apps → Discover**, then **Install via YAML**.
-2. Name the app `stilllife` and paste `truenas/still-life.yaml`.
-3. Wait for the first start to finish cloning and building.
-4. Open `https://<truenas-ip>:8787`. The certificate is issued locally, so the
-   browser will warn until you continue or trust it.
+1. In Cloudflare DNS, create an `A`/`AAAA` record for the game hostname that
+   points at your public IP. Leave the record **DNS only** (grey cloud).
+   Cloudflare’s proxy does not accept visitor HTTPS on port 8787.
+2. Create a Cloudflare API token limited to that zone, with **Zone → Zone → Read**
+   and **Zone → DNS → Edit**.
+3. In the YAML, replace `stilllife.example.com` with your hostname and
+   `replace-with-cloudflare-api-token` with that token.
+4. In TrueNAS, open **Apps → Discover**, then **Install via YAML**.
+5. Name the app `stilllife` and paste the edited YAML.
+6. Forward TCP port **8787** to the TrueNAS host, then wait for the first start
+   to finish building and issuing the certificate.
+7. Open `https://<hostname>:8787`.
 
-No extra Caddyfile, certificate files, or `.env` file are required: the boot
-script, Caddy HTTPS config, and port mapping all live in that YAML. To follow a
-different git branch, change `STILL_LIFE_REF` in the same file.
+Cloudflare still hosts the DNS name and answers the certificate challenge.
+Players then connect straight to TrueNAS on 8787, which keeps the custom port
+you already use. No extra Caddyfile, certificate files, or `.env` file are
+required: the boot scripts, Cloudflare certificate config, and port mapping all
+live in that YAML. To follow a different git branch, change `STILL_LIFE_REF` in
+the same file.
 
 ## Android and desktop wrappers
 
