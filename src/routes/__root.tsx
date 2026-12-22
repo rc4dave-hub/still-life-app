@@ -16,7 +16,7 @@ export const Route = createRootRoute({
       { title: APP_NAME },
       {
         name: "description",
-        content: "A local prop hunt for up to 10 players. Hunters carry the light. Props become the furniture.",
+        content: "An online prop hunt for up to 10 players. Hunters carry the light. Props become the furniture.",
       },
       { name: "theme-color", content: "#12140f" },
     ],

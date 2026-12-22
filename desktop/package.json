@@ -3,7 +3,7 @@
   "productName": "Still Life",
   "version": "1.9.0",
   "private": true,
-  "description": "Still Life, a local prop hunt",
+  "description": "Still Life, an online prop hunt",
   "author": "Still Life",
   "main": "main.cjs",
   "scripts": {
@@ -25,7 +25,7 @@
       "target": [{ "target": "AppImage", "arch": ["x64"] }],
       "category": "Game",
       "artifactName": "Still-Life-1.9.AppImage",
-      "synopsis": "A local prop hunt"
+      "synopsis": "An online prop hunt"
     },
     "win": {
       "target": [{ "target": "portable", "arch": ["x64"] }],
