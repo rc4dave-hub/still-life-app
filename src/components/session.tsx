@@ -1277,7 +1277,7 @@ export function Session({
             onPress={doPulse}
             className="absolute right-4 bottom-52 z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink disabled:opacity-40"
           >
-            {(selfHud?.pulse ?? 0) > 0 ? `${Math.ceil(selfHud?.pulse ?? 0)}s` : "Catch still"}
+            {catchStillLabel(selfHud?.pulse ?? 0)}
           </TouchButton>
           <div className="absolute right-4 bottom-6 z-10">
             <Joystick
@@ -1312,6 +1312,18 @@ export function Session({
             {hud.action.label}
           </TouchButton>
         </div>
+      )}
+
+      {showLook && !touch && (
+        <button
+          type="button"
+          onClick={doPulse}
+          disabled={(selfHud?.pulse ?? 0) > 0}
+          aria-label={catchStillLabel(selfHud?.pulse ?? 0)}
+          className="absolute right-4 bottom-20 z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink tabular-nums disabled:opacity-40"
+        >
+          {catchStillLabel(selfHud?.pulse ?? 0)}
+        </button>
       )}
 
       {playing && phase === "play" && !touch && (
@@ -1584,6 +1596,11 @@ export function Session({
       )}
     </div>
   );
+}
+
+/** Same readout as the phone button. Desktop hides that button, so it needs its own. */
+function catchStillLabel(pulse: number): string {
+  return pulse > 0 ? `${Math.ceil(pulse)}s` : "Catch still";
 }
 
 function TouchButton({
