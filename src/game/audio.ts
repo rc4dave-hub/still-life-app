@@ -1,5 +1,6 @@
 let ctx: AudioContext | null = null;
 let muted = false;
+let resumeBound = false;
 
 export function isMuted(): boolean {
   return muted;
@@ -9,14 +10,44 @@ export function setMuted(next: boolean) {
   muted = next;
 }
 
+function audioNeedsResume(audio: AudioContext): boolean {
+  const state = audio.state as string;
+  // iOS uses the non-standard "interrupted" state after calls, Siri, lock, or app switches.
+  return state === "suspended" || state === "interrupted";
+}
+
+function preferPlaybackSession() {
+  if (typeof navigator === "undefined") return;
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (!session) return;
+  try {
+    session.type = "playback";
+  } catch {
+    // Older WebKit builds reject unknown session types.
+  }
+}
+
 export function unlockAudio() {
   if (typeof window === "undefined") return;
+  preferPlaybackSession();
   if (!ctx) ctx = new AudioContext();
-  if (ctx.state === "suspended") void ctx.resume();
+  if (audioNeedsResume(ctx)) void ctx.resume();
+}
+
+/** Re-arm sound after iOS suspends or interrupts the audio session. */
+export function bindAudioResume() {
+  if (typeof window === "undefined" || resumeBound) return;
+  resumeBound = true;
+  const resumeIfVisible = () => {
+    if (document.visibilityState === "visible") unlockAudio();
+  };
+  document.addEventListener("visibilitychange", resumeIfVisible);
+  window.addEventListener("pageshow", () => unlockAudio());
 }
 
 function beep(freq: number, dur: number, type: OscillatorType, gain: number, delay = 0) {
   if (muted || !ctx) return;
+  if (audioNeedsResume(ctx)) void ctx.resume();
   const t = ctx.currentTime + delay;
   const osc = ctx.createOscillator();
   const g = ctx.createGain();

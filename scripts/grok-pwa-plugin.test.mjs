@@ -513,6 +513,16 @@ test("renders the manifest with the per-app name", () => {
   assert.equal(manifest.name, "Wild Race");
   assert.equal(manifest.short_name, "Wild Race");
   assert.equal(manifest.icons[0].src, "/__grok/icon-180.png");
+  assert.equal(manifest.orientation, "any");
+  assert.equal(manifest.icons[1].src, "/icon-192.png");
+  assert.equal(manifest.icons[2].src, "/icon-512.png");
+});
+
+test("injects Home Screen capable metas and a translucent status bar", () => {
+  const out = injectGrokPwaHead("<html><head></head></html>", { appName: "Still Life" });
+  assert.match(out, /name="apple-mobile-web-app-capable" content="yes"/);
+  assert.match(out, /name="mobile-web-app-capable" content="yes"/);
+  assert.match(out, /name="apple-mobile-web-app-status-bar-style" content="black-translucent"/);
 });
 
 // Tripwires: the deployed-app path only works if Nitro scans server/ — an

@@ -19,6 +19,7 @@ export interface P2PRoomHandle {
   rejected: string | null;
   broadcast: (data: unknown) => void;
   send: (data: unknown, peerId?: string) => void;
+  resume: () => void;
   onMessage: (
     fn: (from: string, data: unknown, channel: "state" | "reliable") => void,
   ) => () => void;
@@ -85,6 +86,7 @@ export function useP2PRoom(options: UseP2PRoomOptions = {}): P2PRoomHandle {
     },
     [],
   );
+  const resume = useCallback(() => roomRef.current?.resume(), []);
 
-  return { selfId, room, peers, joined, rejected, broadcast, send, onMessage };
+  return { selfId, room, peers, joined, rejected, broadcast, send, resume, onMessage };
 }

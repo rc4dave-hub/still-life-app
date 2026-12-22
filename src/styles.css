@@ -23,12 +23,25 @@
     height: 100%;
     background: var(--color-bg);
     color: var(--color-fg);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
 
   body {
     margin: 0;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  textarea,
+  select {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+    font-size: 16px;
   }
 
   button:not(:disabled),
@@ -46,9 +59,18 @@
   }
 
   input,
+  textarea,
   select {
     font: inherit;
+    font-size: 16px;
     color: inherit;
+  }
+
+  .game-root {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
 }
 

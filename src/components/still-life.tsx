@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Flashlight, Radio, Users } from "lucide-react";
-import { unlockAudio } from "@/game/audio";
+import { bindAudioResume, unlockAudio } from "@/game/audio";
 import { cleanName, makeCode, type LobbyListing, type Settings } from "@/game/types";
-import { prefersTouch } from "@/game/platform";
+import { canRelayToOrigin, shouldOpenListedRoom } from "@/game/platform";
 import { requestJoin } from "@/game/lobby-client";
 import { Session } from "./session";
 
@@ -61,9 +61,14 @@ export function StillLife() {
   }, []);
 
   useEffect(() => {
+    bindAudioResume();
     const unlock = () => unlockAudio();
     window.addEventListener("pointerdown", unlock);
-    return () => window.removeEventListener("pointerdown", unlock);
+    window.addEventListener("touchstart", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("touchstart", unlock);
+    };
   }, []);
 
   function remember(next: string) {
@@ -95,7 +100,7 @@ export function StillLife() {
   return (
     <main className="floor-grid relative min-h-dvh overflow-y-auto text-fg">
       <div className="torch pointer-events-none absolute inset-x-0 top-0 h-80" />
-      <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 py-8">
+      <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col px-[max(1.25rem,env(safe-area-inset-left))] pt-[max(2rem,env(safe-area-inset-top))] pr-[max(1.25rem,env(safe-area-inset-right))] pb-[max(2rem,env(safe-area-inset-bottom))]">
         {screen.id === "home" && (
           <div className="flex flex-1 flex-col">
             <p className="text-xs font-medium tracking-widest text-amber uppercase">Online match · up to 10</p>
@@ -165,15 +170,15 @@ export function StillLife() {
             onBack={() => setScreen({ id: "home" })}
             onJoin={async (game, password) => {
               const cleaned = remember(name);
-              if (game.origin && game.origin !== window.location.origin && prefersTouch()) {
-                const url = new URL("/", game.origin);
+              const roomOrigin = game.origin;
+              if (roomOrigin && shouldOpenListedRoom(roomOrigin)) {
+                const url = new URL("/", roomOrigin);
                 url.searchParams.set("join", game.code);
                 url.searchParams.set("name", cleaned);
                 window.location.assign(url.toString());
                 return null;
               }
-              const relay =
-                game.origin && game.origin !== window.location.origin ? game.origin : undefined;
+              const relay = canRelayToOrigin(roomOrigin) ? roomOrigin : undefined;
               const result = await requestJoin({ code: game.code, password, relay });
               if (!result.ok && (game.private || result.private)) return result.error;
               setNotice(null);
@@ -193,7 +198,7 @@ export function StillLife() {
       </div>
 
       {rules && (
-        <div className="absolute inset-0 z-20 flex items-end bg-bg/75 px-4 pb-6">
+        <div className="absolute inset-0 z-20 flex items-end bg-bg/75 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-5">
             <div className="mb-3 flex items-center gap-2 text-amber">
               <Flashlight className="size-5" />
@@ -308,7 +313,7 @@ function JoinScreen({
       </ul>
 
       {pending && (
-        <div className="absolute inset-0 z-10 flex items-end bg-bg/75 px-4 pb-6">
+        <div className="absolute inset-0 z-10 flex items-end bg-bg/75 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <form
             className="w-full rounded-3xl border border-line bg-surface p-5"
             onSubmit={(e) => {
