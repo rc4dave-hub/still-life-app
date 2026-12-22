@@ -1,0 +1,110 @@
+# TrueNAS SCALE custom app (Apps → Discover → Install via YAML).
+# Paste this whole file. HTTPS is published on host port 8787.
+# After it starts, open https://<truenas-ip>:8787 and accept the local certificate warning.
+name: stilllife
+services:
+  still-life:
+    image: stilllife-node:local
+    build:
+      dockerfile_inline: |
+        FROM node:22-bookworm
+        RUN apt-get update \
+          && apt-get install -y --no-install-recommends git ca-certificates \
+          && rm -rf /var/lib/apt/lists/*
+    restart: unless-stopped
+    working_dir: /data/app
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      NITRO_PRESET: node-server
+      STILL_LIFE_REPO: https://github.com/rc4dave-hub/still-life-app.git
+      STILL_LIFE_REF: online
+    volumes:
+      - still-life-data:/data
+    expose:
+      - "8080"
+    configs:
+      - source: still_life_boot
+        target: /usr/local/bin/still-life-boot
+        mode: 0755
+    command:
+      - bash
+      - /usr/local/bin/still-life-boot
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:8080/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 600s
+
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - still-life
+    ports:
+      - "8787:8787"
+    volumes:
+      - still-life-caddy-data:/data
+      - still-life-caddy-config:/config
+    configs:
+      - source: still_life_caddy
+        target: /etc/caddy/Caddyfile
+
+volumes:
+  still-life-data:
+  still-life-caddy-data:
+  still-life-caddy-config:
+
+configs:
+  still_life_caddy:
+    content: |
+      {
+        skip_install_trust
+      }
+
+      :8787 {
+        tls internal
+        reverse_proxy still-life:8080
+      }
+
+  still_life_boot:
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+
+      repo="$${STILL_LIFE_REPO:-https://github.com/rc4dave-hub/still-life-app.git}"
+      ref="$${STILL_LIFE_REF:-online}"
+      app=/data/app
+
+      if [ ! -d "$$app/.git" ]; then
+        rm -rf "$$app"
+        git clone --branch "$$ref" --depth 1 "$$repo" "$$app"
+      else
+        git -C "$$app" remote set-url origin "$$repo"
+        git -C "$$app" fetch --depth 1 origin "$$ref"
+        git -C "$$app" checkout -f FETCH_HEAD
+      fi
+
+      cd "$$app"
+
+      # Current online still hard-codes the Vercel preset; Node hosts need node-server.
+      if grep -q 'preset: "vercel"' vite.config.ts; then
+        sed -i 's/preset: "vercel"/preset: "node-server"/' vite.config.ts
+      fi
+
+      npm install --no-audit --no-fund
+      NITRO_PRESET=node-server npm run build
+
+      mkdir -p .output/server/_libs
+      cp node_modules/@electric-sql/pglite/dist/pglite.data .output/server/_libs/
+      cp node_modules/@electric-sql/pglite/dist/pglite.wasm .output/server/_libs/
+      cp node_modules/@electric-sql/pglite/dist/initdb.wasm .output/server/_libs/
+
+      export HOST="$${HOST:-0.0.0.0}"
+      export PORT="$${PORT:-8080}"
+      exec node .output/server/index.mjs

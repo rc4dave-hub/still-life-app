@@ -12,6 +12,22 @@ npm run dev      # dev server on 0.0.0.0:8080
 npm run build    # production build
 ```
 
+## TrueNAS custom app (HTTPS on port 8787)
+
+The TrueNAS **Install via YAML** file is [`truenas/still-life.yaml`](truenas/still-life.yaml).
+Paste that whole file into the custom app YAML editor. It builds the `online`
+branch, serves the game over HTTPS, and publishes host port **8787**.
+
+1. In TrueNAS, open **Apps → Discover**, then **Install via YAML**.
+2. Name the app `stilllife` and paste `truenas/still-life.yaml`.
+3. Wait for the first start to finish cloning and building.
+4. Open `https://<truenas-ip>:8787`. The certificate is issued locally, so the
+   browser will warn until you continue or trust it.
+
+No extra Caddyfile, certificate files, or `.env` file are required: the boot
+script, Caddy HTTPS config, and port mapping all live in that YAML. To follow a
+different git branch, change `STILL_LIFE_REF` in the same file.
+
 ## Android and desktop wrappers
 
 The bundled web assets (`android/app/src/main/assets/www/` and `desktop/www/`) are build
