@@ -4,6 +4,7 @@ import {
   bountyFor,
   CONE_RANGE,
   DISGUISE_REACH,
+  DROP_STILL_SECONDS,
   areaSpan,
   disguiseRate,
   type EndReason,
@@ -66,6 +67,8 @@ export interface Actor {
   rot: number;
   /** Radians still left in the current turn. Movement does not cancel it. */
   turn: number;
+  /** Seconds spent still while disguised. Dropping needs `DROP_STILL_SECONDS`. */
+  stillFor: number;
   score: number;
   hunted: number;
   cool: number;
@@ -231,6 +234,7 @@ function placeActors(map: MapData, roster: RosterEntry[], rng: () => number): Ac
       oh: 0,
       rot: 0,
       turn: 0,
+      stillFor: 0,
       score: 0,
       hunted: r.role === "hunter" ? 1 : 0,
       cool: 0,
@@ -282,6 +286,7 @@ function applyDisguise(actor: Actor, map: MapData) {
   actor.oh = near.h;
   actor.rot = near.rot;
   actor.turn = 0;
+  actor.stillFor = 0;
   actor.botHideId = near.id;
 }
 
@@ -292,6 +297,11 @@ function clearDisguise(actor: Actor) {
   actor.oh = 0;
   actor.rot = 0;
   actor.turn = 0;
+  actor.stillFor = 0;
+}
+
+function canDropDisguise(actor: Actor): boolean {
+  return Boolean(actor.kind) && actor.stillFor + 1e-9 >= DROP_STILL_SECONDS;
 }
 
 function segmentClear(map: MapData, x0: number, y0: number, x1: number, y1: number): boolean {
@@ -614,7 +624,13 @@ function integrate(sim: Sim, actor: Actor, stick: Stick, dt: number) {
     actor.turn = 0;
   }
   if (stick.disguise) applyDisguise(actor, sim.map);
-  if (stick.drop) clearDisguise(actor);
+  if (actor.kind) {
+    if (movingOf(actor)) actor.stillFor = 0;
+    else actor.stillFor += dt;
+  } else {
+    actor.stillFor = 0;
+  }
+  if (stick.drop && canDropDisguise(actor)) clearDisguise(actor);
   if (actor.cool > 0) actor.cool -= dt;
   if (actor.pulse > 0) actor.pulse = Math.max(0, actor.pulse - dt);
 }
