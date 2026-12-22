@@ -43,6 +43,7 @@ import {
   MAX_PLAYERS,
   areaSpan,
   disguiseMultiplier,
+  DROP_STILL_SECONDS,
   roomId,
   SCORE_OPTIONS,
   AREAS,
@@ -1163,6 +1164,7 @@ export function Session({
     if (!map || !self) return;
     const prompt = disguisePrompt(map, self.x, self.y, self.kind, self.ow, self.oh);
     if (prompt.mode === "none") return;
+    if (prompt.mode === "drop" && dropStillLeft(hud?.self ?? null) > 0) return;
     if (role === "host") {
       if (prompt.mode === "drop") s.drop = true;
       else s.disguise = true;
@@ -1219,6 +1221,7 @@ export function Session({
   const showMoveTouch = showMove && touch;
   const showLookTouch = showLook && touch;
   const showActionTouch = showAction && touch;
+  const dropWait = hud?.action.mode === "drop" ? dropStillLeft(selfHud) : 0;
 
   return (
     <div className="game-root relative h-dvh w-full overflow-hidden bg-bg text-fg" style={{ touchAction: "none" }}>
@@ -1381,11 +1384,11 @@ export function Session({
             </TouchButton>
           )}
           <TouchButton
-            disabled={hud.action.mode === "none"}
+            disabled={hud.action.mode === "none" || dropWait > 0}
             onPress={doAction}
             className="flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink disabled:opacity-40"
           >
-            {hud.action.label}
+            {dropWait > 0 ? dropStillLabel(dropWait) : hud.action.label}
           </TouchButton>
         </div>
       )}
@@ -1762,6 +1765,18 @@ export function Session({
 /** Same readout as the phone button. Desktop hides that button, so it needs its own. */
 function catchStillLabel(pulse: number): string {
   return pulse > 0 ? `${Math.ceil(pulse)}s` : "Catch still";
+}
+
+/** Seconds still left before a disguised prop can drop. Zero once the wait is done. */
+function dropStillLeft(self: SnapPlayer | null): number {
+  if (!self?.kind) return 0;
+  if (self.stillFor + 1e-6 >= DROP_STILL_SECONDS) return 0;
+  return Math.max(0, DROP_STILL_SECONDS - self.stillFor);
+}
+
+/** Same countdown formatting as Catch still. */
+function dropStillLabel(stillLeft: number): string {
+  return `${Math.ceil(stillLeft)}s`;
 }
 
 function TouchButton({
