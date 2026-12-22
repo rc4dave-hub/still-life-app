@@ -15,6 +15,7 @@ import {
   type RenderActor,
 } from "@/game/render";
 import { frameIntervalMs, noteFrameGap, visualDpr } from "@/game/materials";
+import { captureGameKeyDown, isEditableKeyboardTarget } from "@/game/keyboard";
 import { prefersTouch } from "@/game/platform";
 import {
   ClientPredictor,
@@ -440,14 +441,19 @@ export function Session({
 
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
-      loop.keys.add(e.code);
-      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"].includes(e.code)) e.preventDefault();
+      if (captureGameKeyDown(loop.keys, { code: e.code, target: e.target, active: document.activeElement })) {
+        e.preventDefault();
+      }
     };
     const onUp = (e: KeyboardEvent) => loop.keys.delete(e.code);
     const onBlur = () => loop.keys.clear();
+    const onFocusIn = (e: FocusEvent) => {
+      if (isEditableKeyboardTarget(e.target)) loop.keys.clear();
+    };
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("focusin", onFocusIn);
     if (import.meta.env.DEV) {
       const self = (): Actor | null => loop.sim?.actors.find((a) => a.id === loop.selfId) ?? null;
       window.__controlsTest = {
@@ -467,6 +473,7 @@ export function Session({
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focusin", onFocusIn);
       if (import.meta.env.DEV) delete window.__controlsTest;
     };
   }, [loop]);
