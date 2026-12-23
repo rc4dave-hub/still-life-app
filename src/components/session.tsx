@@ -43,6 +43,7 @@ import {
   MAX_PLAYERS,
   areaSpan,
   disguiseMultiplier,
+  dropDisguiseControlLabel,
   dropStillLabel,
   dropStillLeft,
   roomId,
@@ -1440,6 +1441,18 @@ export function Session({
           className="absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[max(5rem,calc(1.25rem+env(safe-area-inset-bottom)))] z-10 flex h-14 min-w-28 items-center justify-center rounded-full bg-amber px-4 text-sm font-semibold text-amber-ink tabular-nums disabled:opacity-40"
         >
           {catchStillLabel(selfHud?.pulse ?? 0)}
+        </button>
+      )}
+
+      {showAction && !touch && hud?.action.mode === "drop" && (
+        <button
+          type="button"
+          onClick={doAction}
+          disabled={dropWait > 0}
+          aria-label={dropDisguiseControlLabel(dropWait)}
+          className="absolute right-[max(1rem,env(safe-area-inset-right))] bottom-[max(5rem,calc(1.25rem+env(safe-area-inset-bottom)))] z-10 flex h-16 w-36 items-center justify-center overflow-hidden rounded-full bg-teal px-3 text-center text-sm leading-tight font-semibold text-teal-ink tabular-nums disabled:opacity-40"
+        >
+          {dropDisguiseControlLabel(dropWait)}
         </button>
       )}
 

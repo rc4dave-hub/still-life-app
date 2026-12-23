@@ -10,6 +10,7 @@ import {
   PLAYER_R,
   ZERO_STICK,
   bountyFor,
+  dropDisguiseControlLabel,
   dropStillLabel,
   dropStillLeft,
   type Settings,
@@ -146,6 +147,22 @@ describe("drop disguise still delay", () => {
     assert.deepEqual(seen, ["0.5s", "0.4s", "0.3s", "0.2s", "0.1s"]);
     const ready = toSnap(sim).players.find((p) => p.id === prop.id) ?? null;
     assert.equal(dropStillLeft(ready), 0);
+  });
+
+  it("labels the desktop drop control with the same tenths countdown, then Drop disguise", () => {
+    const { sim, prop } = match();
+    disguise(sim, prop);
+    const opening = toSnap(sim).players.find((p) => p.id === prop.id) ?? null;
+    assert.equal(dropDisguiseControlLabel(dropStillLeft(opening)), "0.5s");
+
+    standStill(sim, prop, 0.2);
+    const waiting = toSnap(sim).players.find((p) => p.id === prop.id) ?? null;
+    assert.equal(dropDisguiseControlLabel(dropStillLeft(waiting)), "0.3s");
+
+    standStill(sim, prop, DROP_STILL_SECONDS);
+    const ready = toSnap(sim).players.find((p) => p.id === prop.id) ?? null;
+    assert.equal(dropStillLeft(ready), 0);
+    assert.equal(dropDisguiseControlLabel(dropStillLeft(ready)), "Drop disguise");
   });
 });
 
