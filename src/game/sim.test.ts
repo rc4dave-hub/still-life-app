@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { blockedAt, nearestObject } from "./map.ts";
 import { FIXED_DT } from "./predict.ts";
-import { createMatch, step, toSnap, type Sim } from "./sim.ts";
+import { createMatch, step, toSnap, type Actor, type Sim } from "./sim.ts";
 import {
+  CATCH_BOUNTY,
   DROP_STILL_SECONDS,
   MOVE_SPEED,
   PLAYER_R,
+  bountyFor,
   ZERO_STICK,
   dropStillLabel,
   dropStillLeft,
@@ -164,5 +166,68 @@ describe("drop disguise still delay", () => {
     assert.deepEqual(seen, ["0.5s", "0.4s", "0.3s", "0.2s", "0.1s"]);
     const ready = toSnap(sim).players.find((p) => p.id === "p") ?? null;
     assert.equal(dropStillLeft(ready), 0);
+  });
+});
+
+function actors(sim: Sim): { hunter: Actor; prop: Actor } {
+  const hunter = sim.actors.find((a) => a.id === "h");
+  const prop = sim.actors.find((a) => a.id === "p");
+  assert.ok(hunter && prop);
+  return { hunter, prop };
+}
+
+function catchByTouch(sim: Sim, hunter: Actor, prop: Actor) {
+  hunter.x = prop.x;
+  hunter.y = prop.y + PLAYER_R + 2;
+  hunter.aim = -Math.PI / 2;
+  hunter.cool = 0;
+  const before = hunter.score;
+  step(sim, new Map(), FIXED_DT);
+  assert.equal(prop.alive, false);
+  assert.equal(prop.caughtBy, hunter.id);
+  return hunter.score - before;
+}
+
+function catchByStill(sim: Sim, hunter: Actor, prop: Actor) {
+  hunter.x = prop.x;
+  hunter.y = prop.y;
+  hunter.cool = 0;
+  hunter.pulse = 0;
+  const before = hunter.score;
+  step(sim, new Map([[hunter.id, { ...ZERO_STICK, pulse: true }]]), FIXED_DT);
+  assert.equal(prop.alive, false);
+  assert.equal(prop.caughtBy, hunter.id);
+  return hunter.score - before;
+}
+
+describe("hunter capture bounty", () => {
+  it("always awards 100 points", () => {
+    assert.equal(CATCH_BOUNTY, 100);
+    assert.equal(bountyFor(), 100);
+  });
+
+  it("awards 100 points for capturing an undisguised prop", () => {
+    const sim = match();
+    const { hunter, prop } = actors(sim);
+    assert.equal(prop.kind, null);
+    assert.equal(catchByTouch(sim, hunter, prop), 100);
+  });
+
+  it("awards 100 points for capturing a small disguised prop", () => {
+    const sim = match();
+    const prop = disguise(sim);
+    const { hunter } = actors(sim);
+    prop.ow = 32;
+    prop.oh = 32;
+    assert.equal(catchByStill(sim, hunter, prop), 100);
+  });
+
+  it("awards 100 points for capturing a huge disguised prop", () => {
+    const sim = match();
+    const prop = disguise(sim);
+    const { hunter } = actors(sim);
+    prop.ow = 120;
+    prop.oh = 80;
+    assert.equal(catchByStill(sim, hunter, prop), 100);
   });
 });
