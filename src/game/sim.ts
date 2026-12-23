@@ -641,7 +641,7 @@ function grantCatch(hunter: Actor, prop: Actor) {
   prop.caughtBy = hunter.id;
   prop.vx = 0;
   prop.vy = 0;
-  hunter.score += bountyFor(prop.ow, prop.oh, Boolean(prop.kind));
+  hunter.score += bountyFor();
   hunter.cool = 0.35;
 }
 

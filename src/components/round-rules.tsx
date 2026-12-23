@@ -5,6 +5,7 @@ export const HUNTER_RULES = [
   "You will be unable to capture a prop when it is in disguise and not moving.",
   "A moving prop, in disguise or not, can be captured.",
   "When activating the capture still ability, the hunter can capture a prop moving or not, but it has a 20 second cooldown, so use it wisely.",
+  "Capturing a prop awards 100 points, whether the prop is disguised or not.",
 ] as const;
 
 export const PROP_RULES = [
