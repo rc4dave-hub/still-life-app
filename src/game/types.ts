@@ -310,6 +310,11 @@ export function dropStillLabel(stillLeft: number): string {
   return `${(tenths / 10).toFixed(1)}s`;
 }
 
+/** Desktop hides the phone action button, so the corner Drop disguise control needs its own readout. */
+export function dropDisguiseControlLabel(stillLeft: number): string {
+  return stillLeft > 0 ? dropStillLabel(stillLeft) : "Drop disguise";
+}
+
 export function wrapAngle(a: number): number {
   let v = a;
   while (v > Math.PI) v -= Math.PI * 2;
