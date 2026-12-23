@@ -182,7 +182,18 @@ describe("input sequencing", () => {
     }
     ingestInputs(deep, cmds, 1000);
     const burst = drainInputs(deep, 1000);
-    assert.deepEqual(burst.map((c) => c.seq), [1, 2]);
+    assert.deepEqual(burst.map((c) => c.seq), [1, 2, 3, 4, 5, 6]);
+  });
+
+  it("resyncs when a live tail jumps past the future cap", () => {
+    const buf = createInputBuffer();
+    buf.lastApplied = 40;
+    buf.newest = 40;
+    const cmds: InputCmd[] = [];
+    for (let seq = 400; seq <= 411; seq += 1) cmds.push({ seq, mx: 1, my: 0, ax: 0, ay: 0 });
+    ingestInputs(buf, cmds, 0);
+    assert.equal(buf.lastApplied, 399);
+    assert.equal(consumeCommand(buf, INPUT_BUFFER_MS)?.seq, 400);
   });
 });
 
