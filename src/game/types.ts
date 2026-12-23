@@ -240,14 +240,6 @@ export type NetMsg =
   | { t: "snap"; seq: number; ack: Record<string, number>; snap: Snap }
   | { t: "reset" };
 
-export function rateFor(w: number, h: number): number {
-  const area = w * h;
-  if (area < 1700) return 1;
-  if (area < 3200) return 2;
-  if (area < 5200) return 3.5;
-  return 5;
-}
-
 /** A full round disguised as the largest object on the map. */
 export const MAX_DISGUISE_SCORE = 700;
 
@@ -284,9 +276,11 @@ export function speedFor(role: Role, disguised: boolean, w = 0, h = 0): number {
   return BASE_SPEED * (1 - (0.05 + 0.3 * t));
 }
 
-export function bountyFor(w: number, h: number, disguised: boolean): number {
-  if (!disguised) return 80;
-  return Math.round(40 + rateFor(w, h) * 72);
+/** Hunter points for capturing any prop, disguised or not, by touch or Catch still. */
+export const CATCH_BOUNTY = 100;
+
+export function bountyFor(): number {
+  return CATCH_BOUNTY;
 }
 
 export function formatRate(rate: number): string {

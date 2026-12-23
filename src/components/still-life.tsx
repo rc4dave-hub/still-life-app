@@ -3,11 +3,15 @@ import { Flashlight, Radio, Users } from "lucide-react";
 import { unlockAudio } from "@/game/audio";
 import { cleanName, makeCode, type LobbyListing, type Settings } from "@/game/types";
 import { prefersTouch } from "@/game/platform";
+import { HunterRulesScreen, PropRulesScreen, RoundRulesScreen } from "./round-rules";
 import { Session } from "./session";
 
 type Screen =
   | { id: "home" }
   | { id: "join" }
+  | { id: "rules" }
+  | { id: "hunter" }
+  | { id: "prop" }
   | { id: "session"; role: "host" | "client"; code: string; settings: Settings; relay?: string };
 
 const DEFAULT_SETTINGS: Settings = { hunters: 1, props: 4, scoreLimit: 1200, fill: false, area: "warehouse" };
@@ -15,7 +19,6 @@ const DEFAULT_SETTINGS: Settings = { hunters: 1, props: 4, scoreLimit: 1200, fil
 export function StillLife() {
   const [screen, setScreen] = useState<Screen>({ id: "home" });
   const [name, setName] = useState("Player");
-  const [rules, setRules] = useState(false);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("still-life-name");
@@ -95,11 +98,32 @@ export function StillLife() {
                 Join
                 <Users className="size-5" />
               </button>
-              <button type="button" onClick={() => setRules(true)} className="h-12 text-sm text-muted">
+              <button
+                type="button"
+                onClick={() => setScreen({ id: "rules" })}
+                className="flex h-14 items-center justify-between rounded-2xl border-2 border-amber bg-surface-2 px-5 text-base font-semibold text-fg"
+              >
                 How a round works
+                <Flashlight className="size-5 text-amber" />
               </button>
             </div>
           </div>
+        )}
+
+        {screen.id === "rules" && (
+          <RoundRulesScreen
+            onBack={() => setScreen({ id: "home" })}
+            onHunter={() => setScreen({ id: "hunter" })}
+            onProp={() => setScreen({ id: "prop" })}
+          />
+        )}
+
+        {screen.id === "hunter" && (
+          <HunterRulesScreen onBack={() => setScreen({ id: "rules" })} onProp={() => setScreen({ id: "prop" })} />
+        )}
+
+        {screen.id === "prop" && (
+          <PropRulesScreen onBack={() => setScreen({ id: "rules" })} onHunter={() => setScreen({ id: "hunter" })} />
         )}
 
         {screen.id === "join" && (
@@ -125,26 +149,6 @@ export function StillLife() {
           />
         )}
       </div>
-
-      {rules && (
-        <div className="absolute inset-0 z-20 flex items-end bg-bg/75 px-4 pb-6">
-          <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-5">
-            <div className="mb-3 flex items-center gap-2 text-amber">
-              <Flashlight className="size-5" />
-              <span className="text-xs tracking-widest uppercase">Rules</span>
-            </div>
-            <ul className="grid gap-3 text-sm leading-relaxed text-muted">
-              <li>Hunters sweep a flashlight. On a phone the right stick turns it and the left stick walks. On a computer the mouse aims it and WASD or the arrow keys walk. The beam takes a second and a half to spin all the way around. You only see a prop when that light is on them. Props hear your footsteps, louder when you are close. If the host marked you with a handicap, your own screen shows a red light in the corner while you are the hunter. It blinks slowly with no prop nearby and faster as you get closer to one.</li>
-              <li>Touch a prop to catch them, unless they are a still disguise. A moving prop is caught on contact. Still disguises are solid — you can’t walk through them. Catch still sends two red circles spinning around you for 2 seconds. Their outer edge is the grab range. If a circle touches a prop, disguised or not, that prop is caught. Then it waits 20 seconds, counting down on the Catch still control. On a phone that control is the button. On a computer the same countdown sits in the corner, and a left click fires it. Props become furniture with the button, or a left click, and can rotate while they walk. The piece turns to the new angle over half a second. On a phone that is the Rotate button. On a computer it is a right click.</li>
-              <li>Props stand next to furniture and become it, then rotate it so it sits like the rest of the room. You only score while you are disguised. Walking around as yourself earns nothing. That object multiplies your score against the other furniture here. The smallest piece stays at ×1. The largest, held the whole round, is worth 700. Bigger disguises also slow your walk, down to 35% under a hunter’s pace. Out of disguise you are a tenth faster than the hunter. The floor is smaller with a short roster and opens up as more players join. Rounds last 4 minutes, or until every prop is caught.</li>
-              <li>Then everyone votes for the next hunter. Whoever held the light last round is greyed out and can’t be picked. The match ends when someone hits the host’s score.</li>
-            </ul>
-            <button type="button" onClick={() => setRules(false)} className="mt-5 h-12 w-full rounded-full bg-amber font-semibold text-amber-ink">
-              Got it
-            </button>
-          </div>
-        </div>
-      )}
     </main>
   );
 }
