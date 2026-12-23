@@ -21,6 +21,11 @@ export const GAP_GRACE_TICKS = 6;
 export const CATCHUP_DEPTH = 12;
 /** Ignore commands that far ahead of what we have applied (bad peer). */
 export const INPUT_FUTURE_CAP = 180;
+/**
+ * If a live tail jumps past the future cap, skip the hole instead of dropping
+ * the rest of the match. A stuck lastApplied used to freeze every joiner.
+ */
+export const INPUT_RESYNC_CAP = 900;
 const HISTORY_CAP = 120;
 
 /** Visual correction larger than this snaps instead of easing. */
@@ -79,9 +84,25 @@ function saneCmd(cmd: InputCmd): boolean {
   return true;
 }
 
+function resyncIfStranded(buf: InputBuffer, cmds: InputCmd[]): void {
+  let oldest = Infinity;
+  for (const cmd of cmds) {
+    if (!cmd || !saneCmd(cmd)) continue;
+    if (cmd.seq < oldest) oldest = cmd.seq;
+  }
+  if (!Number.isFinite(oldest)) return;
+  if (oldest <= buf.lastApplied + INPUT_FUTURE_CAP) return;
+  if (oldest > buf.lastApplied + INPUT_RESYNC_CAP) return;
+  buf.pending.clear();
+  buf.lastApplied = oldest - 1;
+  buf.newest = buf.lastApplied;
+  buf.gapTicks = 0;
+}
+
 /** Keep commands the host has not applied yet. Older and duplicate seqs drop. */
 export function ingestInputs(buf: InputBuffer, cmds: InputCmd[], now: number): void {
   if (!Array.isArray(cmds)) return;
+  resyncIfStranded(buf, cmds);
   for (const cmd of cmds) {
     if (!cmd || !saneCmd(cmd)) continue;
     if (cmd.seq <= buf.lastApplied) continue;
@@ -130,16 +151,21 @@ export function consumeCommand(buf: InputBuffer, now: number, force = false): In
   return cmd;
 }
 
-/** One command per host tick, or two when the client clock has run ahead. */
+/** Commands the host may apply in one tick when a joiner has fallen behind. */
+export const CATCHUP_BURST = 6;
+
+/** One command per host tick, or a short burst when the client clock has run ahead. */
 export function drainInputs(buf: InputBuffer, now: number): InputCmd[] {
-  const force = buf.pending.size > CATCHUP_DEPTH;
-  const first = consumeCommand(buf, now, force);
+  const behind = buf.pending.size > CATCHUP_DEPTH;
+  const first = consumeCommand(buf, now, behind);
   if (!first) return [];
-  if (buf.pending.size > CATCHUP_DEPTH) {
-    const second = consumeCommand(buf, now, true);
-    if (second) return [first, second];
+  const out = [first];
+  while (behind && out.length < CATCHUP_BURST) {
+    const next = consumeCommand(buf, now, true);
+    if (!next) break;
+    out.push(next);
   }
-  return [first];
+  return out;
 }
 
 export interface RemoteSample {
@@ -256,6 +282,8 @@ export interface PredictorView {
 export class ClientPredictor {
   seq = 0;
   history: InputCmd[] = [];
+  /** Recent ticks kept for packet repair. Vote/death snapshots must not wipe this. */
+  outbox: InputCmd[] = [];
   motion: LocomotionState | null = null;
   map: MapData | null = null;
   bodies: Body[] = [];
@@ -335,6 +363,8 @@ export class ClientPredictor {
     const cmd: InputCmd = { seq: this.seq, ...q };
     this.history.push(cmd);
     if (this.history.length > HISTORY_CAP) this.history.splice(0, this.history.length - HISTORY_CAP);
+    this.outbox.push(cmd);
+    if (this.outbox.length > INPUT_REDUNDANCY) this.outbox.splice(0, this.outbox.length - INPUT_REDUNDANCY);
     if (this.motion && this.motion.alive && this.phase === "play" && this.map) {
       applyLocomotion(this.motion, cmd, FIXED_DT, this.map, this.bodies);
     }
@@ -343,7 +373,7 @@ export class ClientPredictor {
 
   tail(): InputCmd[] {
     const from = this.seq - INPUT_REDUNDANCY + 1;
-    return this.history.filter((c) => c.seq >= from);
+    return this.outbox.filter((c) => c.seq >= from);
   }
 
   decay(dt: number): void {
@@ -369,6 +399,7 @@ export class ClientPredictor {
   /** Drop the predicted body but keep sequence clocks so a new round stays ordered. */
   clearRound(): void {
     this.history = [];
+    this.outbox = [];
     this.motion = null;
     this.phase = null;
     this.round = 0;
