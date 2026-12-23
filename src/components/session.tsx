@@ -722,7 +722,10 @@ export function Session({
               const buf = ensureBuffer(s, actor.id);
               const drained = drainInputs(buf, tickNow);
               if (drained.length > 1) {
-                applyLocomotion(actor, drained[0]!, FIXED_DT, s.sim.map, s.sim.actors.map(toBody));
+                const bodies = s.sim.actors.map(toBody);
+                for (let i = 0; i < drained.length - 1; i += 1) {
+                  applyLocomotion(actor, drained[i]!, FIXED_DT, s.sim.map, bodies);
+                }
               }
               const analog = drained[drained.length - 1];
               const edge = s.inputs.get(actor.id) ?? ZERO_STICK;
