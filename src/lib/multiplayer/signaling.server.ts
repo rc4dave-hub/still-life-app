@@ -227,8 +227,7 @@ async function handlePost(request: Request): Promise<Response> {
   }
 
   if (msg.op === "signal") {
-    await sql.query(`
-      `INSERT INTO webrtc_signals (room, to_peer, from_peer, kind, payload)
+    await sql.query(`INSERT INTO webrtc_signals (room, to_peer, from_peer, kind, payload)
        VALUES ($1, $2, $3, $4, $5)`,
       [msg.room, msg.to, msg.from, msg.kind, JSON.stringify(msg.payload)],
     );
