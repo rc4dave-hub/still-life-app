@@ -147,7 +147,7 @@ async function handleGet(url: URL): Promise<Response> {
       name: z.string().max(64).default(""),
       since: z.coerce.number().int().min(0).default(0),
       ticket: z.string().max(64).optional().default(""),
-      token: SESSION_TOKEN.optional().default(""),
+      token: SESSION_TOKEN.or(z.literal("")).default(""),
     })
     .safeParse({
       room: url.searchParams.get("room"),
@@ -193,11 +193,11 @@ async function handleGet(url: URL): Promise<Response> {
 }
 
 async function handlePost(request: Request): Promise<Response> {
-  const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (contentLength > 65_536) return json({ error: "request too large" }, 413);
   let body: unknown;
   try {
-    body = await request.json();
+    const raw = await request.text();
+    if (Buffer.byteLength(raw, "utf8") > 65_536) return json({ error: "request too large" }, 413);
+    body = JSON.parse(raw);
   } catch {
     return json({ error: "invalid JSON" }, 400);
   }
