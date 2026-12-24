@@ -78,7 +78,10 @@ function configuredIceServers(room: string, peer: string): RTCIceServer[] {
   const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
   const username = `${expiry}:${room}:${peer}`;
   const credential = createHmac("sha1", secret).update(username).digest("base64");
-  return [{ urls, username, credential }];
+  return [
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] },
+    { urls, username, credential },
+  ];
 }
 
 async function roster(sql: Sql, room: string): Promise<PeerRow[]> {
