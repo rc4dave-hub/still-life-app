@@ -153,9 +153,73 @@ interface LoopState {
   sendState: (data: unknown, peerId: string) => void;
 }
 
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function validSnap(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const snap = value as Record<string, unknown>;
+  if (
+    !["play", "vote", "end"].includes(String(snap.phase)) ||
+    !finite(snap.timeLeft) || !finite(snap.voteLeft) ||
+    !Number.isInteger(snap.seed) || !["home", "office", "industrial", "warehouse"].includes(String(snap.area)) ||
+    !Number.isInteger(snap.cols) || !Number.isInteger(snap.rows) ||
+    !Number.isInteger(snap.round) || !Number.isInteger(snap.limit) ||
+    !Number.isInteger(snap.hunterSlots) || !Array.isArray(snap.players) ||
+    snap.players.length > MAX_PLAYERS || !snap.votes || typeof snap.votes !== "object"
+  ) return false;
+  return snap.players.every((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const player = entry as Record<string, unknown>;
+    return typeof player.id === "string" && player.id.length <= 64 &&
+      typeof player.name === "string" && player.name.length <= 64 &&
+      ["hunter", "prop"].includes(String(player.role)) &&
+      ["x", "y", "vx", "vy", "aim", "ow", "oh", "rot", "score", "hunted", "pulse", "stillFor"].every((key) => finite(player[key])) &&
+      typeof player.alive === "boolean" && typeof player.bot === "boolean" &&
+      typeof player.handicap === "boolean";
+  });
+}
+
 function asMsg(data: unknown): NetMsg | null {
   if (!data || typeof data !== "object" || !("t" in data)) return null;
-  return data as NetMsg;
+  const msg = data as Record<string, unknown>;
+  switch (msg.t) {
+    case "hello":
+      return typeof msg.name === "string" && msg.name.length <= 64 &&
+        (msg.password === undefined || (typeof msg.password === "string" && msg.password.length <= 64))
+        ? data as NetMsg : null;
+    case "in": {
+      if (!Number.isInteger(msg.seq) || !Array.isArray(msg.cmds) || msg.cmds.length > 16) return null;
+      const valid = msg.cmds.every((entry) => {
+        if (!entry || typeof entry !== "object") return false;
+        const cmd = entry as Record<string, unknown>;
+        return Number.isInteger(cmd.seq) && finite(cmd.mx) && Math.abs(cmd.mx) <= 2 &&
+          finite(cmd.my) && Math.abs(cmd.my) <= 2 && finite(cmd.ax) && Math.abs(cmd.ax) <= 2 &&
+          finite(cmd.ay) && Math.abs(cmd.ay) <= 2;
+      });
+      return valid ? data as NetMsg : null;
+    }
+    case "act":
+      return ["disguise", "drop", "rotate", "pulse", "vote"].includes(String(msg.kind)) &&
+        (msg.target === undefined || (typeof msg.target === "string" && msg.target.length <= 64))
+        ? data as NetMsg : null;
+    case "snap": {
+      if (!Number.isInteger(msg.seq) || !msg.ack || typeof msg.ack !== "object" || !validSnap(msg.snap)) return null;
+      const ack = Object.values(msg.ack as Record<string, unknown>);
+      return ack.length <= MAX_PLAYERS && ack.every((v) => Number.isInteger(v) && Number(v) >= 0)
+        ? data as NetMsg : null;
+    }
+    case "lobby":
+      return Boolean(msg.lobby && typeof msg.lobby === "object") ? data as NetMsg : null;
+    case "reset":
+      return data as NetMsg;
+    case "deny":
+    case "kicked":
+      return typeof msg.reason === "string" && msg.reason.length <= 256 ? data as NetMsg : null;
+    default:
+      return null;
+  }
 }
 
 function readStick(s: LoopState): Stick {
