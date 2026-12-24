@@ -20,7 +20,7 @@ const signalSchema = z.object({
   }),
 });
 const leaveSchema = z.object({ op: z.literal("leave"), room: ID, peer: ID });
-const postSchema = z.discriminatedUnion("op", [signalSchema, leaveSchema]);
+const postSchema = z.discriminatedUnion("op", [signalSchema.strict(), leaveSchema.strict()]);
 
 const PEER_TTL_SECONDS = 30;
 const SIGNAL_TTL_SECONDS = 60;
@@ -149,6 +149,8 @@ async function handleGet(url: URL): Promise<Response> {
 }
 
 async function handlePost(request: Request): Promise<Response> {
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > 65_536) return json({ error: "request too large" }, 413);
   let body: unknown;
   try {
     body = await request.json();
@@ -161,8 +163,25 @@ async function handlePost(request: Request): Promise<Response> {
   const sql = await getSql();
   await ensureSchema(sql);
 
+  // Only peers that have recently registered through the gated GET/join path
+  // may participate in the room. This also prevents stale signals from being
+  // injected into arbitrary room IDs or delivered to absent recipients.
+  const members = await sql.query<{ peer_id: string }>(
+    `SELECT peer_id FROM webrtc_peers
+     WHERE room = $1 AND peer_id = ANY($2::text[])
+       AND last_seen > now() - make_interval(secs => $3)`,
+    [msg.room, msg.op === "signal" ? [msg.from, msg.to] : [msg.peer], PEER_TTL_SECONDS],
+  );
+  const active = new Set(members.map((row) => row.peer_id));
+  if (msg.op === "signal" && (!active.has(msg.from) || !active.has(msg.to))) {
+    return json({ error: "sender or recipient is not an active room member" }, 403);
+  }
+  if (msg.op === "leave" && !active.has(msg.peer)) {
+    return json({ error: "peer is not an active room member" }, 403);
+  }
+
   if (msg.op === "signal") {
-    await sql.query(
+    await sql.query(`
       `INSERT INTO webrtc_signals (room, to_peer, from_peer, kind, payload)
        VALUES ($1, $2, $3, $4, $5)`,
       [msg.room, msg.to, msg.from, msg.kind, JSON.stringify(msg.payload)],
