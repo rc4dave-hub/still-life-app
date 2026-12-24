@@ -58,6 +58,8 @@ export interface InputBuffer {
   pending: Map<number, QueuedCmd>;
   gapTicks: number;
   last: InputCmd | null;
+  /** Per-peer host-side jitter delay, adapted from measured round-trip time. */
+  bufferMs?: number;
 }
 
 export function createInputBuffer(): InputBuffer {
@@ -142,7 +144,7 @@ export function consumeCommand(buf: InputBuffer, now: number, force = false): In
     }
     return null;
   }
-  if (!force && now - next.at < INPUT_BUFFER_MS) return null;
+  if (!force && now - next.at < (buf.bufferMs ?? INPUT_BUFFER_MS)) return null;
   buf.pending.delete(nextSeq);
   buf.lastApplied = nextSeq;
   buf.gapTicks = 0;

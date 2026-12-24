@@ -18,6 +18,7 @@ export interface P2PRoomHandle {
   joined: boolean;
   rejected: string | null;
   broadcast: (data: unknown) => void;
+  sendState: (data: unknown, peerId: string) => void;
   send: (data: unknown, peerId?: string) => void;
   resume: () => void;
   onMessage: (
@@ -73,6 +74,7 @@ export function useP2PRoom(options: UseP2PRoomOptions = {}): P2PRoomHandle {
   }, [room, selfId, name, relay, ticket, enabled, onRejected]);
 
   const broadcast = useCallback((data: unknown) => roomRef.current?.broadcast(data), []);
+  const sendState = useCallback((data: unknown, peerId: string) => roomRef.current?.sendState(data, peerId), []);
   const send = useCallback(
     (data: unknown, peerId?: string) => roomRef.current?.send(data, peerId),
     [],
@@ -88,5 +90,5 @@ export function useP2PRoom(options: UseP2PRoomOptions = {}): P2PRoomHandle {
   );
   const resume = useCallback(() => roomRef.current?.resume(), []);
 
-  return { selfId, room, peers, joined, rejected, broadcast, send, resume, onMessage };
+  return { selfId, room, peers, joined, rejected, broadcast, sendState, send, resume, onMessage };
 }

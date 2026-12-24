@@ -29,6 +29,8 @@ export interface SignalRow {
 export interface RtcPollResponse {
   peers: PeerRow[];
   signals: SignalRow[];
+  iceServers?: RTCIceServer[];
+  sessionToken?: string;
 }
 
 export interface PeerInfo {
@@ -86,6 +88,8 @@ const PING_INTERVAL_MS = 2000;
 const STALL_MS = 10_000;
 const MAX_RECOVERY_ATTEMPTS = 3;
 const SIGNAL_RETRY_DELAYS_MS = [250, 750];
+/** Drop queued state snapshots rather than adding latency behind stale ones. */
+const STATE_BUFFER_HIGH_WATER_BYTES = 256 * 1024;
 
 export function defaultIceServers(): RTCIceServer[] {
   const urls = (import.meta.env.VITE_STUN_URLS as string | undefined)
@@ -104,12 +108,15 @@ export function defaultIceServers(): RTCIceServer[] {
 export class P2PRoom {
   private readonly opts: P2PRoomOptions;
   private readonly peers = new Map<string, PeerSlot>();
+  private currentIceServers: RTCIceServer[] | undefined;
   /** Per-remote-peer signal delivery chains (order-preserving). */
-  private readonly signalQueues = new Map<string, Promise<void>>();
+  private readonly signalQueues = new Map<string, Promise<boolean>>();
   private cursor = 0;
+  private sessionToken = "";
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  private polling = false;
   private everPolled = false;
   private lastPeersFingerprint = "";
 
@@ -123,10 +130,13 @@ export class P2PRoom {
    * room: the loop and timers start regardless and the next poll retries.
    */
   async join(): Promise<void> {
+    this.polling = true;
     try {
       await this.pollOnce();
     } catch {
       // First poll can fail transiently; the scheduled loop below retries.
+    } finally {
+      this.polling = false;
     }
     if (this.closed) return;
     this.schedulePoll(this.anyPairConnecting() ? FAST_POLL_MS : IDLE_POLL_MS);
@@ -147,7 +157,7 @@ export class P2PRoom {
     void fetch(this.rtcPath(), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ op: "leave", room: this.opts.room, peer: this.opts.selfId }),
+      body: JSON.stringify({ op: "leave", room: this.opts.room, peer: this.opts.selfId, token: this.sessionToken }),
       keepalive: true,
     }).catch(() => {});
   }
@@ -155,8 +165,26 @@ export class P2PRoom {
   /** Send on the unreliable game-state channel (drops stale packets). */
   broadcast(data: unknown): void {
     const wire = JSON.stringify({ t: "d", d: data });
-    for (const slot of this.peers.values()) {
-      if (slot.state?.readyState === "open") slot.state.send(wire);
+    for (const slot of this.peers.values()) this.sendStateToSlot(slot, wire);
+  }
+
+  /** Send one state update to a peer (useful for host-directed client input). */
+  sendState(data: unknown, peerId: string): void {
+    const slot = this.peers.get(peerId);
+    if (slot) this.sendStateToSlot(slot, JSON.stringify({ t: "d", d: data }));
+  }
+
+  private sendStateToSlot(slot: PeerSlot, wire: string): void {
+    const channel = slot.state;
+    if (channel?.readyState !== "open") return;
+    // State is sequenced and superseded by newer snapshots/inputs. Once the
+    // browser's send queue grows, dropping this packet is better than adding
+    // hundreds of milliseconds of avoidable queueing delay.
+    if (channel.bufferedAmount > STATE_BUFFER_HIGH_WATER_BYTES) return;
+    try {
+      channel.send(wire);
+    } catch {
+      // The channel can close between readyState and send().
     }
   }
 
@@ -165,7 +193,13 @@ export class P2PRoom {
     const wire = JSON.stringify({ t: "d", d: data });
     const targets = peerId ? [this.peers.get(peerId)] : [...this.peers.values()];
     for (const slot of targets) {
-      if (slot?.reliable?.readyState === "open") slot.reliable.send(wire);
+      const channel = slot?.reliable;
+      if (channel?.readyState !== "open") continue;
+      try {
+        channel.send(wire);
+      } catch {
+        // Avoid a transient close racing the send from breaking the game loop.
+      }
     }
   }
 
@@ -213,6 +247,7 @@ export class P2PRoom {
       name: this.opts.name ?? "",
       since: String(this.cursor),
     });
+    if (this.sessionToken) params.set("token", this.sessionToken);
     if (this.opts.ticket) params.set("ticket", this.opts.ticket);
     const res = await fetch(this.rtcPath(params));
     if (this.closed) return;
@@ -231,6 +266,10 @@ export class P2PRoom {
     if (!res.ok) throw new Error(`signaling poll failed: ${res.status}`);
     const body = (await res.json()) as RtcPollResponse;
     if (this.closed) return;
+    if (typeof body.sessionToken === "string") this.sessionToken = body.sessionToken;
+    if (Array.isArray(body.iceServers) && body.iceServers.length > 0) {
+      this.currentIceServers = body.iceServers;
+    }
     if (!this.everPolled) {
       this.everPolled = true;
       this.opts.onConnected?.();
@@ -238,20 +277,26 @@ export class P2PRoom {
     this.reconcileRoster(body.peers);
     const roster = new Set(body.peers.map((p) => p.id));
     for (const sig of body.signals) {
-      this.cursor = Math.max(this.cursor, sig.id);
-      await this.onSignal(sig.from, sig.kind, sig.payload, roster);
+      const handled = await this.onSignal(sig.from, sig.kind, sig.payload, roster);
       if (this.closed) return;
+      // Do not advance beyond a signal whose negotiation failed. It remains
+      // available on the next poll and is retried in order.
+      if (!handled) break;
+      this.cursor = Math.max(this.cursor, sig.id);
     }
   }
 
   private async poll(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || this.polling) return;
+    this.polling = true;
     try {
       await this.pollOnce();
     } catch {
       // Transient poll failures are expected (tab sleep, deploy roll); retry.
+    } finally {
+      this.polling = false;
+      this.schedulePoll(this.anyPairConnecting() ? FAST_POLL_MS : IDLE_POLL_MS);
     }
-    this.schedulePoll(this.anyPairConnecting() ? FAST_POLL_MS : IDLE_POLL_MS);
   }
 
   private reconcileRoster(peers: { id: string; name: string }[]): void {
@@ -280,7 +325,7 @@ export class P2PRoom {
   private connectTo(peerId: string, name: string, initiator: boolean): PeerSlot | null {
     if (this.closed) return null;
     const pc = new RTCPeerConnection({
-      iceServers: this.opts.iceServers ?? defaultIceServers(),
+      iceServers: this.opts.iceServers ?? this.currentIceServers ?? defaultIceServers(),
     });
     const slot: PeerSlot = {
       pc,
@@ -357,15 +402,15 @@ export class P2PRoom {
     };
     channel.onmessage = (e) => {
       let msg: { t: string; d?: unknown };
+      if (typeof e.data !== "string" || e.data.length > 65_536) return;
       try {
-        msg = JSON.parse(e.data as string) as { t: string; d?: unknown };
+        msg = JSON.parse(e.data) as { t: string; d?: unknown };
       } catch {
         return;
       }
+      if (!msg || typeof msg !== "object") return;
       if (msg.t === "ping") {
-        if (slot.state?.readyState === "open") {
-          slot.state.send(JSON.stringify({ t: "pong" }));
-        }
+        this.sendStateToSlot(slot, JSON.stringify({ t: "pong" }));
       } else if (msg.t === "pong") {
         if (slot.pingSentAt) {
           slot.info.rttMs = Math.round(performance.now() - slot.pingSentAt);
@@ -400,15 +445,15 @@ export class P2PRoom {
     kind: SignalKind,
     payload: unknown,
     roster: Set<string>,
-  ): Promise<void> {
-    if (this.closed) return;
+  ): Promise<boolean> {
+    if (this.closed) return false;
     let slot = this.peers.get(from);
     if (!slot) {
       // New peers dial us in the same poll that adds them to the roster.
       // Signals outlive membership, so drop senders the roster doesn't vouch for.
-      if (!roster.has(from)) return;
+      if (!roster.has(from)) return true;
       const created = this.connectTo(from, "", false);
-      if (!created) return;
+      if (!created) return false;
       slot = created;
     }
     const polite = this.opts.selfId < from;
@@ -419,7 +464,7 @@ export class P2PRoom {
         const collision =
           kind === "offer" && (slot.makingOffer || slot.pc.signalingState !== "stable");
         slot.ignoreOffer = !polite && collision;
-        if (slot.ignoreOffer) return;
+        if (slot.ignoreOffer) return true;
         try {
           await slot.pc.setRemoteDescription(description); // implicit rollback when polite
         } catch (err) {
@@ -432,19 +477,19 @@ export class P2PRoom {
           slot.pc.close();
           this.peers.delete(from);
           const fresh = this.connectTo(from, name, false);
-          if (!fresh) return;
+          if (!fresh) return false;
           fresh.recoveryAttempts = attempts;
           fresh.recreatedForOffer = true;
           slot = fresh;
           await slot.pc.setRemoteDescription(description);
         }
-        if (this.closed) return;
+        if (this.closed) return false;
         await this.flushPendingCandidates(slot);
-        if (this.closed) return;
+        if (this.closed) return false;
         if (kind === "offer") {
           await slot.pc.setLocalDescription();
-          if (this.closed) return;
-          await this.sendSignal(from, "answer", slot.pc.localDescription!.toJSON());
+          if (this.closed) return false;
+          if (!(await this.sendSignal(from, "answer", slot.pc.localDescription!.toJSON()))) return false;
         }
       } else if (kind === "ice") {
         const candidate = payload as RTCIceCandidateInit;
@@ -452,7 +497,7 @@ export class P2PRoom {
           // Candidate raced ahead of its SDP — hold it until the description
           // lands (flushed after every successful setRemoteDescription).
           slot.pendingCandidates.push(candidate);
-          return;
+          return true;
         }
         try {
           await slot.pc.addIceCandidate(candidate);
@@ -461,9 +506,11 @@ export class P2PRoom {
           if (!slot.ignoreOffer) console.warn("[p2p] addIceCandidate failed:", err);
         }
       }
+      return true;
     } catch {
-      // Negotiation errors resolve on the next offer cycle; state is visible
-      // to the app via connectionState.
+      // Keep the cursor before this signal so a transient negotiation error
+      // is retried on the next poll instead of being silently acknowledged.
+      return false;
     }
   }
 
@@ -471,19 +518,16 @@ export class P2PRoom {
    * Signals are serialized per remote peer (a candidate must never overtake
    * its SDP into the DB) and retried on failure with short backoff.
    */
-  private sendSignal(to: string, kind: SignalKind, payload: unknown): Promise<void> {
+  private sendSignal(to: string, kind: SignalKind, payload: unknown): Promise<boolean> {
     const prev = this.signalQueues.get(to) ?? Promise.resolve();
     const next = prev.then(() => this.postSignal(to, kind, payload));
-    this.signalQueues.set(
-      to,
-      next.catch(() => {}),
-    );
+    this.signalQueues.set(to, next.catch(() => false));
     return next;
   }
 
-  private async postSignal(to: string, kind: SignalKind, payload: unknown): Promise<void> {
+  private async postSignal(to: string, kind: SignalKind, payload: unknown): Promise<boolean> {
     for (let attempt = 0; ; attempt++) {
-      if (this.closed) return;
+      if (this.closed) return false;
       try {
         const res = await fetch(this.rtcPath(), {
           method: "POST",
@@ -495,16 +539,17 @@ export class P2PRoom {
             to,
             kind,
             payload,
+            token: this.sessionToken,
           }),
         });
-        if (res.ok) return;
+        if (res.ok) return true;
         throw new Error(`signal POST failed: ${res.status}`);
       } catch (err) {
         if (attempt >= SIGNAL_RETRY_DELAYS_MS.length) {
           // Delivery gave up; the pair converges on the next offer cycle (or
           // the watchdog rebuilds it). Logged once so failures are visible.
           console.warn(`[p2p] signal ${kind} to ${to} failed after retries`, err);
-          return;
+          return false;
         }
         await new Promise((r) => setTimeout(r, SIGNAL_RETRY_DELAYS_MS[attempt]));
       }
@@ -522,7 +567,7 @@ export class P2PRoom {
       if (slot.pingSentAt === undefined || stale) {
         // A lost pong must not freeze rttMs forever: expire and re-ping.
         slot.pingSentAt = performance.now();
-        slot.state.send(wire);
+        this.sendStateToSlot(slot, wire);
       }
     }
   }
