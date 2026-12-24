@@ -402,11 +402,13 @@ export class P2PRoom {
     };
     channel.onmessage = (e) => {
       let msg: { t: string; d?: unknown };
+      if (typeof e.data !== "string" || e.data.length > 65_536) return;
       try {
-        msg = JSON.parse(e.data as string) as { t: string; d?: unknown };
+        msg = JSON.parse(e.data) as { t: string; d?: unknown };
       } catch {
         return;
       }
+      if (!msg || typeof msg !== "object") return;
       if (msg.t === "ping") {
         this.sendStateToSlot(slot, JSON.stringify({ t: "pong" }));
       } else if (msg.t === "pong") {
