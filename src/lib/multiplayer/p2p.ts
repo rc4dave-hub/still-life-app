@@ -30,6 +30,7 @@ export interface RtcPollResponse {
   peers: PeerRow[];
   signals: SignalRow[];
   iceServers?: RTCIceServer[];
+  sessionToken?: string;
 }
 
 export interface PeerInfo {
@@ -111,6 +112,7 @@ export class P2PRoom {
   /** Per-remote-peer signal delivery chains (order-preserving). */
   private readonly signalQueues = new Map<string, Promise<boolean>>();
   private cursor = 0;
+  private sessionToken = "";
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
@@ -155,7 +157,7 @@ export class P2PRoom {
     void fetch(this.rtcPath(), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ op: "leave", room: this.opts.room, peer: this.opts.selfId }),
+      body: JSON.stringify({ op: "leave", room: this.opts.room, peer: this.opts.selfId, token: this.sessionToken }),
       keepalive: true,
     }).catch(() => {});
   }
@@ -245,6 +247,7 @@ export class P2PRoom {
       name: this.opts.name ?? "",
       since: String(this.cursor),
     });
+    if (this.sessionToken) params.set("token", this.sessionToken);
     if (this.opts.ticket) params.set("ticket", this.opts.ticket);
     const res = await fetch(this.rtcPath(params));
     if (this.closed) return;
@@ -263,6 +266,7 @@ export class P2PRoom {
     if (!res.ok) throw new Error(`signaling poll failed: ${res.status}`);
     const body = (await res.json()) as RtcPollResponse;
     if (this.closed) return;
+    if (typeof body.sessionToken === "string") this.sessionToken = body.sessionToken;
     if (Array.isArray(body.iceServers) && body.iceServers.length > 0) {
       this.currentIceServers = body.iceServers;
     }
@@ -533,6 +537,7 @@ export class P2PRoom {
             to,
             kind,
             payload,
+            token: this.sessionToken,
           }),
         });
         if (res.ok) return true;
