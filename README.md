@@ -53,3 +53,5 @@ Direct peer connections use the configured STUN servers by default. For networks
 - `TURN_SHARED_SECRET`: the coturn REST shared secret (keep this server-only; never use a long-lived TURN username/password in client-side `VITE_*` variables).
 
 The signaling endpoint issues one-hour, peer-scoped temporary credentials using the coturn REST HMAC-SHA1 scheme. If either variable is missing, the app continues using STUN/direct ICE only. Restart/redeploy the server after changing these values.
+
+For the `Online-fast` branch's automated checks and manual device/network test matrix, see [`docs/online-fast-multiplayer-test-plan.md`](docs/online-fast-multiplayer-test-plan.md).
