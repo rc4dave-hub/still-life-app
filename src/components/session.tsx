@@ -660,6 +660,7 @@ export function Session({
           setPhase("lobby");
         }
         if (msg.t === "in" && role === "host") {
+          if (!loop.admitted.has(from)) return;
           const buffer = ensureBuffer(loop, from);
           const rtt = loop.peers.find((peer) => peer.id === from)?.rttMs;
           // A quarter of the measured RTT approximates one-way path variation;
@@ -670,6 +671,7 @@ export function Session({
           ingestInputs(buffer, msg.cmds, performance.now());
         }
         if (msg.t === "act" && role === "host") {
+          if (!loop.admitted.has(from)) return;
           const stick = loop.inputs.get(from) ?? { ...ZERO_STICK };
           if (msg.kind === "disguise") stick.disguise = true;
           if (msg.kind === "drop") stick.drop = true;
