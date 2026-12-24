@@ -162,7 +162,7 @@ function validSnap(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const snap = value as Record<string, unknown>;
   if (
-    !["play", "vote", "end"].includes(String(snap.phase)) ||
+    !["play", "vote", "matchend"].includes(String(snap.phase)) ||
     !finite(snap.timeLeft) || !finite(snap.voteLeft) ||
     !Number.isInteger(snap.seed) || !["home", "office", "industrial", "warehouse"].includes(String(snap.area)) ||
     !Number.isInteger(snap.cols) || !Number.isInteger(snap.rows) ||
