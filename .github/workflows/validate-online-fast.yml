@@ -1,0 +1,49 @@
+name: Validate Online-fast
+
+on:
+  push:
+    branches:
+      - Online-fast
+  pull_request:
+    branches:
+      - Online-fast
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-online-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Typecheck, tests, lint, and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out Online-fast
+        uses: actions/checkout@v4
+        with:
+          ref: Online-fast
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Production web build
+        run: npm run build
