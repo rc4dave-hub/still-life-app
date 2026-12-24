@@ -522,7 +522,7 @@ export function Session({
   loop.seats = seats;
   loop.peers = p2p.peers.map((p) => ({ id: p.id, connectionState: p.connectionState, rttMs: p.rttMs }));
   loop.broadcast = p2p.broadcast;
-  loop.send = p2p.send;
+  loop.send = (data, peerId) => p2p.send(data, peerId ?? (role === "client" && loop.hostId ? loop.hostId : undefined));
   loop.sendState = p2p.sendState;
   loop.hostName = cleanName(displayName);
   loop.privateGame = privateGame;
@@ -589,7 +589,7 @@ export function Session({
 
   useEffect(() => {
     if (role !== "client" || !p2p.joined || removed) return;
-    const hello = () => p2p.send({ t: "hello", name, password: joinPassword });
+    const hello = () => p2p.send({ t: "hello", name, password: joinPassword }, loop.hostId || undefined);
     hello();
     const id = window.setInterval(() => {
       if (clientLobby?.seats.some((s) => s.id === p2p.selfId)) return;
@@ -964,8 +964,8 @@ export function Session({
             acc -= FIXED_DT;
           }
           sendAcc += dt;
-          // Direction changes go out on this frame. Held movement streams with
-          // each tick so the host buffer does not run dry. Idle sticks heartbeat.
+          // Send changed input at up to 30 Hz; idle input heartbeats at 20 Hz.
+          // Each packet carries a redundant command tail to repair packet loss.
           if (s.phase !== "lobby" && produced && ((changed && sendAcc >= 1 / 30) || sendAcc >= INPUT_HEARTBEAT_S)) {
             const cmds = s.predictor.tail();
             const newest = cmds[cmds.length - 1];
