@@ -109,7 +109,7 @@ export class P2PRoom {
   private readonly peers = new Map<string, PeerSlot>();
   private currentIceServers: RTCIceServer[] | undefined;
   /** Per-remote-peer signal delivery chains (order-preserving). */
-  private readonly signalQueues = new Map<string, Promise<void>>();
+  private readonly signalQueues = new Map<string, Promise<boolean>>();
   private cursor = 0;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -128,10 +128,13 @@ export class P2PRoom {
    * room: the loop and timers start regardless and the next poll retries.
    */
   async join(): Promise<void> {
+    this.polling = true;
     try {
       await this.pollOnce();
     } catch {
       // First poll can fail transiently; the scheduled loop below retries.
+    } finally {
+      this.polling = false;
     }
     if (this.closed) return;
     this.schedulePoll(this.anyPairConnecting() ? FAST_POLL_MS : IDLE_POLL_MS);
@@ -270,9 +273,12 @@ export class P2PRoom {
     this.reconcileRoster(body.peers);
     const roster = new Set(body.peers.map((p) => p.id));
     for (const sig of body.signals) {
-      this.cursor = Math.max(this.cursor, sig.id);
-      await this.onSignal(sig.from, sig.kind, sig.payload, roster);
+      const handled = await this.onSignal(sig.from, sig.kind, sig.payload, roster);
       if (this.closed) return;
+      // Do not advance beyond a signal whose negotiation failed. It remains
+      // available on the next poll and is retried in order.
+      if (!handled) break;
+      this.cursor = Math.max(this.cursor, sig.id);
     }
   }
 
@@ -433,15 +439,15 @@ export class P2PRoom {
     kind: SignalKind,
     payload: unknown,
     roster: Set<string>,
-  ): Promise<void> {
-    if (this.closed) return;
+  ): Promise<boolean> {
+    if (this.closed) return false;
     let slot = this.peers.get(from);
     if (!slot) {
       // New peers dial us in the same poll that adds them to the roster.
       // Signals outlive membership, so drop senders the roster doesn't vouch for.
-      if (!roster.has(from)) return;
+      if (!roster.has(from)) return true;
       const created = this.connectTo(from, "", false);
-      if (!created) return;
+      if (!created) return false;
       slot = created;
     }
     const polite = this.opts.selfId < from;
@@ -452,7 +458,7 @@ export class P2PRoom {
         const collision =
           kind === "offer" && (slot.makingOffer || slot.pc.signalingState !== "stable");
         slot.ignoreOffer = !polite && collision;
-        if (slot.ignoreOffer) return;
+        if (slot.ignoreOffer) return true;
         try {
           await slot.pc.setRemoteDescription(description); // implicit rollback when polite
         } catch (err) {
@@ -465,19 +471,19 @@ export class P2PRoom {
           slot.pc.close();
           this.peers.delete(from);
           const fresh = this.connectTo(from, name, false);
-          if (!fresh) return;
+          if (!fresh) return false;
           fresh.recoveryAttempts = attempts;
           fresh.recreatedForOffer = true;
           slot = fresh;
           await slot.pc.setRemoteDescription(description);
         }
-        if (this.closed) return;
+        if (this.closed) return false;
         await this.flushPendingCandidates(slot);
-        if (this.closed) return;
+        if (this.closed) return false;
         if (kind === "offer") {
           await slot.pc.setLocalDescription();
-          if (this.closed) return;
-          await this.sendSignal(from, "answer", slot.pc.localDescription!.toJSON());
+          if (this.closed) return false;
+          if (!(await this.sendSignal(from, "answer", slot.pc.localDescription!.toJSON()))) return false;
         }
       } else if (kind === "ice") {
         const candidate = payload as RTCIceCandidateInit;
@@ -485,7 +491,7 @@ export class P2PRoom {
           // Candidate raced ahead of its SDP — hold it until the description
           // lands (flushed after every successful setRemoteDescription).
           slot.pendingCandidates.push(candidate);
-          return;
+          return true;
         }
         try {
           await slot.pc.addIceCandidate(candidate);
@@ -494,9 +500,11 @@ export class P2PRoom {
           if (!slot.ignoreOffer) console.warn("[p2p] addIceCandidate failed:", err);
         }
       }
+      return true;
     } catch {
-      // Negotiation errors resolve on the next offer cycle; state is visible
-      // to the app via connectionState.
+      // Keep the cursor before this signal so a transient negotiation error
+      // is retried on the next poll instead of being silently acknowledged.
+      return false;
     }
   }
 
@@ -504,19 +512,16 @@ export class P2PRoom {
    * Signals are serialized per remote peer (a candidate must never overtake
    * its SDP into the DB) and retried on failure with short backoff.
    */
-  private sendSignal(to: string, kind: SignalKind, payload: unknown): Promise<void> {
+  private sendSignal(to: string, kind: SignalKind, payload: unknown): Promise<boolean> {
     const prev = this.signalQueues.get(to) ?? Promise.resolve();
     const next = prev.then(() => this.postSignal(to, kind, payload));
-    this.signalQueues.set(
-      to,
-      next.catch(() => {}),
-    );
+    this.signalQueues.set(to, next.catch(() => false));
     return next;
   }
 
-  private async postSignal(to: string, kind: SignalKind, payload: unknown): Promise<void> {
+  private async postSignal(to: string, kind: SignalKind, payload: unknown): Promise<boolean> {
     for (let attempt = 0; ; attempt++) {
-      if (this.closed) return;
+      if (this.closed) return false;
       try {
         const res = await fetch(this.rtcPath(), {
           method: "POST",
@@ -530,14 +535,14 @@ export class P2PRoom {
             payload,
           }),
         });
-        if (res.ok) return;
+        if (res.ok) return true;
         throw new Error(`signal POST failed: ${res.status}`);
       } catch (err) {
         if (attempt >= SIGNAL_RETRY_DELAYS_MS.length) {
           // Delivery gave up; the pair converges on the next offer cycle (or
           // the watchdog rebuilds it). Logged once so failures are visible.
           console.warn(`[p2p] signal ${kind} to ${to} failed after retries`, err);
-          return;
+          return false;
         }
         await new Promise((r) => setTimeout(r, SIGNAL_RETRY_DELAYS_MS[attempt]));
       }
