@@ -29,6 +29,7 @@ export interface SignalRow {
 export interface RtcPollResponse {
   peers: PeerRow[];
   signals: SignalRow[];
+  iceServers?: RTCIceServer[];
 }
 
 export interface PeerInfo {
@@ -106,6 +107,7 @@ export function defaultIceServers(): RTCIceServer[] {
 export class P2PRoom {
   private readonly opts: P2PRoomOptions;
   private readonly peers = new Map<string, PeerSlot>();
+  private currentIceServers: RTCIceServer[] | undefined;
   /** Per-remote-peer signal delivery chains (order-preserving). */
   private readonly signalQueues = new Map<string, Promise<void>>();
   private cursor = 0;
@@ -258,6 +260,9 @@ export class P2PRoom {
     if (!res.ok) throw new Error(`signaling poll failed: ${res.status}`);
     const body = (await res.json()) as RtcPollResponse;
     if (this.closed) return;
+    if (Array.isArray(body.iceServers) && body.iceServers.length > 0) {
+      this.currentIceServers = body.iceServers;
+    }
     if (!this.everPolled) {
       this.everPolled = true;
       this.opts.onConnected?.();
@@ -310,7 +315,7 @@ export class P2PRoom {
   private connectTo(peerId: string, name: string, initiator: boolean): PeerSlot | null {
     if (this.closed) return null;
     const pc = new RTCPeerConnection({
-      iceServers: this.opts.iceServers ?? defaultIceServers(),
+      iceServers: this.opts.iceServers ?? this.currentIceServers ?? defaultIceServers(),
     });
     const slot: PeerSlot = {
       pc,
