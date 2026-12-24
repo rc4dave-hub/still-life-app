@@ -25,6 +25,7 @@ import {
   FIXED_DT,
   ingestInputs,
   INPUT_HEARTBEAT_S,
+  INPUT_BUFFER_MS,
   pushRemoteSample,
   remoteFromPlayer,
   sampleRemote,
@@ -139,7 +140,7 @@ interface LoopState {
   footAcc: Map<string, number>;
   lightEl: HTMLDivElement | null;
   lightFlash: number;
-  peers: { id: string; connectionState: string }[];
+  peers: { id: string; connectionState: string; rttMs: number | null }[];
   hostId: string;
   sawHost: boolean;
   hostGoneFor: number;
@@ -519,7 +520,7 @@ export function Session({
   loop.selfId = p2p.selfId;
   loop.settings = settings;
   loop.seats = seats;
-  loop.peers = p2p.peers.map((p) => ({ id: p.id, connectionState: p.connectionState }));
+  loop.peers = p2p.peers.map((p) => ({ id: p.id, connectionState: p.connectionState, rttMs: p.rttMs }));
   loop.broadcast = p2p.broadcast;
   loop.send = p2p.send;
   loop.sendState = p2p.sendState;
@@ -659,7 +660,14 @@ export function Session({
           setPhase("lobby");
         }
         if (msg.t === "in" && role === "host") {
-          ingestInputs(ensureBuffer(loop, from), msg.cmds, performance.now());
+          const buffer = ensureBuffer(loop, from);
+          const rtt = loop.peers.find((peer) => peer.id === from)?.rttMs;
+          // A quarter of the measured RTT approximates one-way path variation;
+          // keep the jitter hold bounded so high-latency peers don't feel sluggish.
+          buffer.bufferMs = rtt === null || rtt === undefined
+            ? INPUT_BUFFER_MS
+            : Math.max(25, Math.min(80, 20 + rtt * 0.25));
+          ingestInputs(buffer, msg.cmds, performance.now());
         }
         if (msg.t === "act" && role === "host") {
           const stick = loop.inputs.get(from) ?? { ...ZERO_STICK };
@@ -949,18 +957,16 @@ export function Session({
           }
           let changed = lastSent === null;
           let produced = false;
-          let driving = false;
           while (acc >= FIXED_DT) {
             const cmd = s.predictor.push(stick.mx, stick.my, stick.ax, stick.ay);
             produced = true;
-            if (Math.hypot(cmd.mx, cmd.my) > 0.02 || Math.hypot(cmd.ax, cmd.ay) > 0.2) driving = true;
             if (!lastSent || !sameInput(cmd, lastSent)) changed = true;
             acc -= FIXED_DT;
           }
           sendAcc += dt;
           // Direction changes go out on this frame. Held movement streams with
           // each tick so the host buffer does not run dry. Idle sticks heartbeat.
-          if (s.phase !== "lobby" && produced && (changed || driving || sendAcc >= INPUT_HEARTBEAT_S)) {
+          if (s.phase !== "lobby" && produced && ((changed && sendAcc >= 1 / 30) || sendAcc >= INPUT_HEARTBEAT_S)) {
             const cmds = s.predictor.tail();
             const newest = cmds[cmds.length - 1];
             if (newest) {
