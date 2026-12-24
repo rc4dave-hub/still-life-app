@@ -3,6 +3,7 @@
  * Only rendezvous traffic passes through here — roster + SDP/ICE relay while a
  * mesh forms; game data then flows peer-to-peer.
  */
+import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { getSql, type Sql } from "@/lib/db";
 import { assertRtcJoin } from "@/lib/game/lobby.server";
@@ -60,6 +61,18 @@ function ensureSchema(sql: Sql): Promise<void> {
     throw err;
   });
   return globalRef.__rtcSchemaPromise__;
+}
+
+function configuredIceServers(room: string, peer: string): RTCIceServer[] {
+  const urls = (process.env.TURN_URLS ?? "").split(",").map((url) => url.trim()).filter(Boolean);
+  const secret = process.env.TURN_SHARED_SECRET;
+  if (!urls.length || !secret) return [];
+  // coturn REST API credentials expire; never expose the long-lived shared
+  // secret to browsers. Configure TURN_URLS and TURN_SHARED_SECRET server-side.
+  const expiry = Math.floor(Date.now() / 1000) + 60 * 60;
+  const username = `${expiry}:${room}:${peer}`;
+  const credential = createHmac("sha1", secret).update(username).digest("base64");
+  return [{ urls, username, credential }];
 }
 
 async function roster(sql: Sql, room: string): Promise<PeerRow[]> {
@@ -144,6 +157,7 @@ async function handleGet(url: URL): Promise<Response> {
       kind: r.kind,
       payload: r.payload,
     })),
+    iceServers: configuredIceServers(room, peer),
   };
   return json(body);
 }
