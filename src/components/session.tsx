@@ -25,7 +25,6 @@ import {
   FIXED_DT,
   ingestInputs,
   INPUT_HEARTBEAT_S,
-  INPUT_BUFFER_MS,
   pushRemoteSample,
   remoteFromPlayer,
   sampleRemote,
@@ -140,7 +139,7 @@ interface LoopState {
   footAcc: Map<string, number>;
   lightEl: HTMLDivElement | null;
   lightFlash: number;
-  peers: { id: string; connectionState: string; rttMs: number | null }[];
+  peers: { id: string; connectionState: string }[];
   hostId: string;
   sawHost: boolean;
   hostGoneFor: number;
@@ -151,76 +150,11 @@ interface LoopState {
   admitted: Set<string>;
   broadcast: (data: unknown) => void;
   send: (data: unknown, peerId?: string) => void;
-  sendState: (data: unknown, peerId: string) => void;
-}
-
-function finite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function validSnap(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  const snap = value as Record<string, unknown>;
-  if (
-    !["play", "vote", "matchend"].includes(String(snap.phase)) ||
-    !finite(snap.timeLeft) || !finite(snap.voteLeft) ||
-    !Number.isInteger(snap.seed) || !["home", "office", "industrial", "warehouse"].includes(String(snap.area)) ||
-    !Number.isInteger(snap.cols) || !Number.isInteger(snap.rows) ||
-    !Number.isInteger(snap.round) || !Number.isInteger(snap.limit) ||
-    !Number.isInteger(snap.hunterSlots) || !Array.isArray(snap.players) ||
-    snap.players.length > MAX_PLAYERS || !snap.votes || typeof snap.votes !== "object"
-  ) return false;
-  return snap.players.every((entry) => {
-    if (!entry || typeof entry !== "object") return false;
-    const player = entry as Record<string, unknown>;
-    return typeof player.id === "string" && player.id.length <= 64 &&
-      typeof player.name === "string" && player.name.length <= 64 &&
-      ["hunter", "prop"].includes(String(player.role)) &&
-      ["x", "y", "vx", "vy", "aim", "ow", "oh", "rot", "score", "hunted", "pulse", "stillFor"].every((key) => finite(player[key])) &&
-      typeof player.alive === "boolean" && typeof player.bot === "boolean" &&
-      typeof player.handicap === "boolean";
-  });
 }
 
 function asMsg(data: unknown): NetMsg | null {
   if (!data || typeof data !== "object" || !("t" in data)) return null;
-  const msg = data as Record<string, unknown>;
-  switch (msg.t) {
-    case "hello":
-      return typeof msg.name === "string" && msg.name.length <= 64 &&
-        (msg.password === undefined || (typeof msg.password === "string" && msg.password.length <= 64))
-        ? data as NetMsg : null;
-    case "in": {
-      if (!Number.isInteger(msg.seq) || !Array.isArray(msg.cmds) || msg.cmds.length > 16) return null;
-      const valid = msg.cmds.every((entry) => {
-        if (!entry || typeof entry !== "object") return false;
-        const cmd = entry as Record<string, unknown>;
-        return Number.isInteger(cmd.seq) && finite(cmd.mx) && Math.abs(cmd.mx) <= 2 &&
-          finite(cmd.my) && Math.abs(cmd.my) <= 2 && finite(cmd.ax) && Math.abs(cmd.ax) <= 2 &&
-          finite(cmd.ay) && Math.abs(cmd.ay) <= 2;
-      });
-      return valid ? data as NetMsg : null;
-    }
-    case "act":
-      return ["disguise", "drop", "rotate", "pulse", "vote"].includes(String(msg.kind)) &&
-        (msg.target === undefined || (typeof msg.target === "string" && msg.target.length <= 64))
-        ? data as NetMsg : null;
-    case "snap": {
-      if (!Number.isInteger(msg.seq) || !msg.ack || typeof msg.ack !== "object" || !validSnap(msg.snap)) return null;
-      const ack = Object.values(msg.ack as Record<string, unknown>);
-      return ack.length <= MAX_PLAYERS && ack.every((v) => Number.isInteger(v) && Number(v) >= 0)
-        ? data as NetMsg : null;
-    }
-    case "lobby":
-      return Boolean(msg.lobby && typeof msg.lobby === "object") ? data as NetMsg : null;
-    case "reset":
-      return data as NetMsg;
-    case "deny":
-    case "kicked":
-      return typeof msg.reason === "string" && msg.reason.length <= 256 ? data as NetMsg : null;
-    default:
-      return null;
-  }
+  return data as NetMsg;
 }
 
 function readStick(s: LoopState): Stick {
@@ -511,7 +445,6 @@ export function Session({
       admitted: new Set(role === "host" ? [p2p.selfId] : []),
       broadcast: () => {},
       send: () => {},
-      sendState: () => {},
     };
   }
   const loop = stateRef.current;
@@ -520,10 +453,9 @@ export function Session({
   loop.selfId = p2p.selfId;
   loop.settings = settings;
   loop.seats = seats;
-  loop.peers = p2p.peers.map((p) => ({ id: p.id, connectionState: p.connectionState, rttMs: p.rttMs }));
+  loop.peers = p2p.peers.map((p) => ({ id: p.id, connectionState: p.connectionState }));
   loop.broadcast = p2p.broadcast;
-  loop.send = (data, peerId) => p2p.send(data, peerId ?? (role === "client" && loop.hostId ? loop.hostId : undefined));
-  loop.sendState = p2p.sendState;
+  loop.send = p2p.send;
   loop.hostName = cleanName(displayName);
   loop.privateGame = privateGame;
   loop.password = hostPassword;
@@ -589,7 +521,7 @@ export function Session({
 
   useEffect(() => {
     if (role !== "client" || !p2p.joined || removed) return;
-    const hello = () => p2p.send({ t: "hello", name, password: joinPassword }, loop.hostId || undefined);
+    const hello = () => p2p.send({ t: "hello", name, password: joinPassword });
     hello();
     const id = window.setInterval(() => {
       if (clientLobby?.seats.some((s) => s.id === p2p.selfId)) return;
@@ -660,18 +592,9 @@ export function Session({
           setPhase("lobby");
         }
         if (msg.t === "in" && role === "host") {
-          if (!loop.admitted.has(from)) return;
-          const buffer = ensureBuffer(loop, from);
-          const rtt = loop.peers.find((peer) => peer.id === from)?.rttMs;
-          // A quarter of the measured RTT approximates one-way path variation;
-          // keep the jitter hold bounded so high-latency peers don't feel sluggish.
-          buffer.bufferMs = rtt === null || rtt === undefined
-            ? INPUT_BUFFER_MS
-            : Math.max(25, Math.min(80, 20 + rtt * 0.25));
-          ingestInputs(buffer, msg.cmds, performance.now());
+          ingestInputs(ensureBuffer(loop, from), msg.cmds, performance.now());
         }
         if (msg.t === "act" && role === "host") {
-          if (!loop.admitted.has(from)) return;
           const stick = loop.inputs.get(from) ?? { ...ZERO_STICK };
           if (msg.kind === "disguise") stick.disguise = true;
           if (msg.kind === "drop") stick.drop = true;
@@ -959,22 +882,24 @@ export function Session({
           }
           let changed = lastSent === null;
           let produced = false;
+          let driving = false;
           while (acc >= FIXED_DT) {
             const cmd = s.predictor.push(stick.mx, stick.my, stick.ax, stick.ay);
             produced = true;
+            if (Math.hypot(cmd.mx, cmd.my) > 0.02 || Math.hypot(cmd.ax, cmd.ay) > 0.2) driving = true;
             if (!lastSent || !sameInput(cmd, lastSent)) changed = true;
             acc -= FIXED_DT;
           }
           sendAcc += dt;
-          // Send changed input at up to 30 Hz; idle input heartbeats at 20 Hz.
-          // Each packet carries a redundant command tail to repair packet loss.
-          if (s.phase !== "lobby" && produced && ((changed && sendAcc >= 1 / 30) || sendAcc >= INPUT_HEARTBEAT_S)) {
+          // Direction changes go out on this frame. Held movement streams with
+          // each tick so the host buffer does not run dry. Idle sticks heartbeat.
+          if (s.phase !== "lobby" && produced && (changed || driving || sendAcc >= INPUT_HEARTBEAT_S)) {
             const cmds = s.predictor.tail();
             const newest = cmds[cmds.length - 1];
             if (newest) {
               sendAcc = 0;
               lastSent = newest;
-              if (s.hostId) s.sendState({ t: "in", seq: newest.seq, cmds }, s.hostId);
+              s.broadcast({ t: "in", seq: newest.seq, cmds });
             }
           }
           s.predictor.decay(dt);

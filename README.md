@@ -44,12 +44,3 @@ keyPassword=...
 
 When all four values are provided, release and debug builds are signed with that keystore.
 Otherwise the release signing config is skipped and debug builds use the default debug key.
-
-### WebRTC relay configuration (optional)
-
-Direct peer connections use the configured STUN servers by default. For networks that block direct ICE connectivity, configure a coturn server with its REST API enabled and set these **server-side** environment variables:
-
-- `TURN_URLS`: comma-separated TURN URLs, for example `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`.
-- `TURN_SHARED_SECRET`: the coturn REST shared secret (keep this server-only; never use a long-lived TURN username/password in client-side `VITE_*` variables).
-
-The signaling endpoint issues one-hour, peer-scoped temporary credentials using the coturn REST HMAC-SHA1 scheme. If either variable is missing, the app continues using STUN/direct ICE only. Restart/redeploy the server after changing these values.
