@@ -150,6 +150,7 @@ interface LoopState {
   admitted: Set<string>;
   broadcast: (data: unknown) => void;
   send: (data: unknown, peerId?: string) => void;
+  sendState: (data: unknown, peerId: string) => void;
 }
 
 function asMsg(data: unknown): NetMsg | null {
@@ -445,6 +446,7 @@ export function Session({
       admitted: new Set(role === "host" ? [p2p.selfId] : []),
       broadcast: () => {},
       send: () => {},
+      sendState: () => {},
     };
   }
   const loop = stateRef.current;
@@ -456,6 +458,7 @@ export function Session({
   loop.peers = p2p.peers.map((p) => ({ id: p.id, connectionState: p.connectionState }));
   loop.broadcast = p2p.broadcast;
   loop.send = p2p.send;
+  loop.sendState = p2p.sendState;
   loop.hostName = cleanName(displayName);
   loop.privateGame = privateGame;
   loop.password = hostPassword;
@@ -899,7 +902,7 @@ export function Session({
             if (newest) {
               sendAcc = 0;
               lastSent = newest;
-              s.broadcast({ t: "in", seq: newest.seq, cmds });
+              if (s.hostId) s.sendState({ t: "in", seq: newest.seq, cmds }, s.hostId);
             }
           }
           s.predictor.decay(dt);
