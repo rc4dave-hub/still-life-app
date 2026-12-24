@@ -86,6 +86,8 @@ const PING_INTERVAL_MS = 2000;
 const STALL_MS = 10_000;
 const MAX_RECOVERY_ATTEMPTS = 3;
 const SIGNAL_RETRY_DELAYS_MS = [250, 750];
+/** Drop queued state snapshots rather than adding latency behind stale ones. */
+const STATE_BUFFER_HIGH_WATER_BYTES = 256 * 1024;
 
 export function defaultIceServers(): RTCIceServer[] {
   const urls = (import.meta.env.VITE_STUN_URLS as string | undefined)
@@ -110,6 +112,7 @@ export class P2PRoom {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  private polling = false;
   private everPolled = false;
   private lastPeersFingerprint = "";
 
@@ -155,8 +158,26 @@ export class P2PRoom {
   /** Send on the unreliable game-state channel (drops stale packets). */
   broadcast(data: unknown): void {
     const wire = JSON.stringify({ t: "d", d: data });
-    for (const slot of this.peers.values()) {
-      if (slot.state?.readyState === "open") slot.state.send(wire);
+    for (const slot of this.peers.values()) this.sendStateToSlot(slot, wire);
+  }
+
+  /** Send one state update to a peer (useful for host-directed client input). */
+  sendState(data: unknown, peerId: string): void {
+    const slot = this.peers.get(peerId);
+    if (slot) this.sendStateToSlot(slot, JSON.stringify({ t: "d", d: data }));
+  }
+
+  private sendStateToSlot(slot: PeerSlot, wire: string): void {
+    const channel = slot.state;
+    if (channel?.readyState !== "open") return;
+    // State is sequenced and superseded by newer snapshots/inputs. Once the
+    // browser's send queue grows, dropping this packet is better than adding
+    // hundreds of milliseconds of avoidable queueing delay.
+    if (channel.bufferedAmount > STATE_BUFFER_HIGH_WATER_BYTES) return;
+    try {
+      channel.send(wire);
+    } catch {
+      // The channel can close between readyState and send().
     }
   }
 
@@ -165,7 +186,13 @@ export class P2PRoom {
     const wire = JSON.stringify({ t: "d", d: data });
     const targets = peerId ? [this.peers.get(peerId)] : [...this.peers.values()];
     for (const slot of targets) {
-      if (slot?.reliable?.readyState === "open") slot.reliable.send(wire);
+      const channel = slot?.reliable;
+      if (channel?.readyState !== "open") continue;
+      try {
+        channel.send(wire);
+      } catch {
+        // Avoid a transient close racing the send from breaking the game loop.
+      }
     }
   }
 
@@ -245,13 +272,16 @@ export class P2PRoom {
   }
 
   private async poll(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || this.polling) return;
+    this.polling = true;
     try {
       await this.pollOnce();
     } catch {
       // Transient poll failures are expected (tab sleep, deploy roll); retry.
+    } finally {
+      this.polling = false;
+      this.schedulePoll(this.anyPairConnecting() ? FAST_POLL_MS : IDLE_POLL_MS);
     }
-    this.schedulePoll(this.anyPairConnecting() ? FAST_POLL_MS : IDLE_POLL_MS);
   }
 
   private reconcileRoster(peers: { id: string; name: string }[]): void {
@@ -363,9 +393,7 @@ export class P2PRoom {
         return;
       }
       if (msg.t === "ping") {
-        if (slot.state?.readyState === "open") {
-          slot.state.send(JSON.stringify({ t: "pong" }));
-        }
+        this.sendStateToSlot(slot, JSON.stringify({ t: "pong" }));
       } else if (msg.t === "pong") {
         if (slot.pingSentAt) {
           slot.info.rttMs = Math.round(performance.now() - slot.pingSentAt);
@@ -522,7 +550,7 @@ export class P2PRoom {
       if (slot.pingSentAt === undefined || stale) {
         // A lost pong must not freeze rttMs forever: expire and re-ping.
         slot.pingSentAt = performance.now();
-        slot.state.send(wire);
+        this.sendStateToSlot(slot, wire);
       }
     }
   }
